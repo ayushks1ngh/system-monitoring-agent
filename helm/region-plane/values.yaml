@@ -1,0 +1,21 @@
+image:
+  repository: sma/region-plane
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+regionId: ""
+
+service:
+  port: 8080
+
+resources:
+  limits:
+    memory: 2Gi
+    cpu: "1"
+  requests:
+    memory: 512Mi
+    cpu: 250m
+
+env:
+  AWS_REGION: "us-east-1"

@@ -1,0 +1,14 @@
+# config/teams.yaml
+teams:
+  platform:
+    namespaces: ["*"]
+    services: ["*"]
+    slack_channel: "#platform-incidents"
+    members: ["admin", "oncall"]
+
+  # Example team-scoped access:
+  # payments:
+  #   namespaces: ["payments-prod", "payments-staging"]
+  #   services: ["payment-service", "billing-service"]
+  #   slack_channel: "#payments-incidents"
+  #   members: ["alice", "bob"]

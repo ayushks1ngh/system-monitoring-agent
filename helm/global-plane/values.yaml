@@ -1,0 +1,26 @@
+image:
+  repository: sma/global-plane
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+globalId: "global"
+
+service:
+  port: 9090
+
+# Map of region_id → region plane URL
+regions: {}
+  # us-east-1: "http://sma-region-us-east-1:8080"
+  # eu-west-1: "http://sma-region-eu-west-1:8080"
+
+resources:
+  limits:
+    memory: 4Gi
+    cpu: "2"
+  requests:
+    memory: 1Gi
+    cpu: 500m
+
+env:
+  AWS_REGION: "us-east-1"

@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package sma;
+
+service ClusterRegionService {
+  // Cluster streams events to region
+  rpc StreamEvents(stream ClusterEvent) returns (stream RegionCommand);
+
+  // Cluster pulls config from region
+  rpc GetConfig(ConfigRequest) returns (ClusterConfig);
+
+  // Cluster reports health
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+message ClusterEvent {
+  string event_id = 1;
+  double timestamp = 2;
+  string cluster_id = 3;
+  string type = 4;          // anomaly, alert, remediation, resolution
+  string severity = 5;
+  string category = 6;
+  string summary = 7;
+  bytes  payload = 8;       // JSON-encoded full event
+}
+
+message RegionCommand {
+  string command_id = 1;
+  string type = 2;          // update_config, execute_remediation, ack
+  bytes  payload = 3;
+}
+
+message ConfigRequest {
+  string cluster_id = 1;
+  int64  current_version = 2;
+}
+
+message ClusterConfig {
+  string thresholds_json = 1;
+  string approved_actions_json = 2;
+  int64  version = 3;
+}
+
+message HeartbeatRequest {
+  string cluster_id = 1;
+  double timestamp = 2;
+  string status = 3;        // healthy, degraded, unhealthy
+  int32  pending_events = 4;
+}
+
+message HeartbeatResponse {
+  bool   ok = 1;
+  string message = 2;
+}

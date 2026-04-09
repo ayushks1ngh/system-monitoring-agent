@@ -1,0 +1,8 @@
+# config/rbac.yaml
+users:
+  # username: role (viewer | operator | admin)
+  admin:
+    role: admin
+  oncall:
+    role: operator
+  # Add users here. Default role for unknown users is "viewer".

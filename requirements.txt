@@ -1,0 +1,8 @@
+strands-agents>=0.1.0
+strands-agents-tools>=0.1.0
+psutil>=5.9
+docker>=7.0
+kubernetes>=28.0
+pyyaml>=6.0
+prometheus-client>=0.20
+requests>=2.31

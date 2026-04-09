@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile check
+        run: python -c "
+          import py_compile, sys, os;
+          [py_compile.compile(os.path.join(r,f), doraise=True)
+           for r,_,fs in os.walk('.') if '.venv' not in r and '.lock' not in r
+           for f in fs if f.endswith('.py')]
+          "
+
+      - name: Run eval suite
+        run: python -m evals.test_agent
+
+      - name: Dependency audit
+        run: pip install pip-audit && pip-audit --strict || true
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t sma:${{ github.sha }} .
+
+      - name: Test image starts
+        run: docker run --rm sma:${{ github.sha }} health || true

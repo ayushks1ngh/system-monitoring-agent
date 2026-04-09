@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app: sma-cluster-agent
+spec:
+  selector:
+    matchLabels:
+      app: sma-cluster-agent
+  template:
+    metadata:
+      labels:
+        app: sma-cluster-agent
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "main.py", "cluster"]
+          env:
+            - name: REGION_URL
+              value: {{ .Values.regionEndpoint | quote }}
+            - name: CLUSTER_ID
+              value: {{ .Values.clusterId | default "" | quote }}
+            - name: POLL_INTERVAL
+              value: {{ .Values.pollInterval | quote }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: docker-sock
+              mountPath: /var/run/docker.sock
+              readOnly: true
+      volumes:
+        - name: docker-sock
+          hostPath:
+            path: /var/run/docker.sock

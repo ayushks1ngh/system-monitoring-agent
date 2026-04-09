@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sma-cluster-agent
+description: System Monitoring Agent — Cluster Edge Agent
+version: 0.1.0
+appVersion: "1.0.0"

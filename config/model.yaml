@@ -1,0 +1,5 @@
+# config/model.yaml
+model:
+  provider: bedrock          # bedrock | openai | anthropic
+  model_id: "moonshotai.kimi-k2.5"
+  region: "ap-south-1"

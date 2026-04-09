@@ -1,0 +1,11 @@
+# config/services.yaml
+services:
+  # Example dependency graph — customize for your infrastructure
+  # api-gateway:
+  #   depends_on: [payment-service, user-service]
+  # payment-service:
+  #   depends_on: [postgres-primary, redis-cache]
+  # postgres-primary:
+  #   depends_on: []
+  # redis-cache:
+  #   depends_on: []

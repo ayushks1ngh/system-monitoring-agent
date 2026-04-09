@@ -1,0 +1,17 @@
+# config/approved_actions.yaml
+actions:
+  auto_approved:
+    - restart_pod
+    - clear_tmp_files
+    - flush_cache
+
+  approval_required:
+    - scale_deployment
+    - rollback_deploy
+    - modify_resource_limits
+
+  blocked:
+    - delete_namespace
+    - delete_persistent_volume
+    - modify_network_policy
+    - exec_arbitrary_command

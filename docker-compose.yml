@@ -1,0 +1,16 @@
+services:
+  agent:
+    build: .
+    command: ["chat"]
+    environment:
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}
+      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config:/app/config
+      - ./skills:/app/skills
+    ports:
+      - "8080:8080"
+      - "3000:3000"
+    restart: unless-stopped

@@ -1,0 +1,19 @@
+image:
+  repository: sma/cluster-agent
+  tag: latest
+  pullPolicy: IfNotPresent
+
+regionEndpoint: "http://region-plane.sma.svc:8080"
+clusterId: ""  # auto-detected from node name if empty
+
+resources:
+  limits:
+    memory: 128Mi
+    cpu: 100m
+  requests:
+    memory: 64Mi
+    cpu: 50m
+
+pollInterval: 10
+
+env: {}

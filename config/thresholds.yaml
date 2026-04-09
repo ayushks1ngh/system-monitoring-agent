@@ -1,0 +1,17 @@
+# config/thresholds.yaml
+thresholds:
+  cpu_percent:
+    warning: 75.0
+    critical: 90.0
+  memory_percent:
+    warning: 80.0
+    critical: 95.0
+  disk_percent:
+    warning: 80.0
+    critical: 90.0
+  pod_restart_count:
+    warning: 3
+    critical: 5
+  load_avg_1m:
+    warning: 4.0
+    critical: 8.0

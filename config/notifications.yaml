@@ -1,0 +1,16 @@
+# config/notifications.yaml
+notifications:
+  slack:
+    enabled: false
+    # Set SLACK_WEBHOOK_URL env var for simple webhook notifications
+    # Set SLACK_BOT_TOKEN env var for interactive bot (buttons, threads)
+    channels:
+      critical: "#incidents-critical"
+      warning: "#incidents-warning"
+      info: "#incidents-info"
+  webhook:
+    enabled: false
+    url: ""
+  slack_bot_server:
+    enabled: false
+    port: 3000

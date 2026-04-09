@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>System Monitoring Agent</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f1117; color: #e1e4e8; }
+  .header { background: #161b22; padding: 16px 24px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
+  .header h1 { font-size: 18px; }
+  .header .status { padding: 4px 12px; border-radius: 12px; font-size: 13px; }
+  .status.healthy { background: #238636; }
+  .status.degraded { background: #d29922; color: #000; }
+  .status.unhealthy { background: #da3633; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; padding: 24px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; }
+  .card h2 { font-size: 14px; color: #8b949e; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .metric { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #21262d; }
+  .metric:last-child { border-bottom: none; }
+  .metric .label { color: #8b949e; }
+  .metric .value { font-weight: 600; }
+  .metric .value.ok { color: #3fb950; }
+  .metric .value.warn { color: #d29922; }
+  .metric .value.crit { color: #f85149; }
+  .incidents { max-height: 400px; overflow-y: auto; }
+  .incident { padding: 10px; border-bottom: 1px solid #21262d; }
+  .incident .severity { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-right: 8px; }
+  .severity.critical { background: #da3633; }
+  .severity.warning { background: #d29922; color: #000; }
+  .severity.info { background: #388bfd; }
+  .chat-container { grid-column: 1 / -1; }
+  .chat-messages { height: 300px; overflow-y: auto; padding: 12px; background: #0d1117; border-radius: 6px; margin-bottom: 12px; }
+  .chat-msg { margin-bottom: 8px; padding: 8px; border-radius: 6px; }
+  .chat-msg.user { background: #1f6feb33; text-align: right; }
+  .chat-msg.agent { background: #21262d; }
+  .chat-input { display: flex; gap: 8px; }
+  .chat-input input { flex: 1; padding: 10px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #e1e4e8; font-size: 14px; }
+  .chat-input button { padding: 10px 20px; background: #238636; border: none; border-radius: 6px; color: #fff; cursor: pointer; font-size: 14px; }
+  .chat-input button:hover { background: #2ea043; }
+  .clusters { display: flex; gap: 8px; flex-wrap: wrap; }
+  .cluster-badge { padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+  .cluster-badge.healthy { background: #238636; }
+  .cluster-badge.degraded { background: #d29922; color: #000; }
+  .cluster-badge.unreachable { background: #da3633; }
+  #loading { text-align: center; padding: 40px; color: #8b949e; }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>🖥 System Monitoring Agent</h1>
+  <span id="global-status" class="status healthy">Loading...</span>
+</div>
+<div id="loading">Connecting to API...</div>
+<div id="app" class="grid" style="display:none;">
+  <div class="card">
+    <h2>System Health</h2>
+    <div id="system-metrics"></div>
+  </div>
+  <div class="card">
+    <h2>Clusters</h2>
+    <div id="clusters" class="clusters"></div>
+  </div>
+  <div class="card">
+    <h2>Active Incidents</h2>
+    <div id="incidents" class="incidents"></div>
+  </div>
+  <div class="card chat-container">
+    <h2>Chat</h2>
+    <div id="chat-messages" class="chat-messages"></div>
+    <div class="chat-input">
+      <input id="chat-input" type="text" placeholder="Ask about your infrastructure..." onkeydown="if(event.key==='Enter')sendChat()">
+      <button onclick="sendChat()">Send</button>
+    </div>
+  </div>
+</div>
+<script>
+const API = window.location.origin;
+let pollInterval;
+
+async function fetchJSON(path) {
+  try {
+    const r = await fetch(API + path);
+    return await r.json();
+  } catch(e) { return null; }
+}
+
+function statusClass(pct, warn=75, crit=90) {
+  if (pct >= crit) return 'crit';
+  if (pct >= warn) return 'warn';
+  return 'ok';
+}
+
+async function refresh() {
+  const health = await fetchJSON('/api/v1/health');
+  if (!health) return;
+
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('app').style.display = 'grid';
+
+  // Global status
+  const gs = document.getElementById('global-status');
+  const st = health.region_status || health.global_status || 'unknown';
+  gs.textContent = st.toUpperCase();
+  gs.className = 'status ' + st;
+
+  // Clusters
+  const cl = document.getElementById('clusters');
+  const clusters = health.clusters || {};
+  if (Object.keys(clusters).length === 0) {
+    cl.innerHTML = '<span style="color:#8b949e">No clusters connected</span>';
+  } else {
+    cl.innerHTML = Object.entries(clusters).map(([id, c]) =>
+      `<span class="cluster-badge ${c.status}">${id}: ${c.status}</span>`
+    ).join('');
+  }
+
+  // Incidents
+  const inc = await fetchJSON('/api/v1/incidents');
+  const incDiv = document.getElementById('incidents');
+  const incidents = inc?.incidents || inc?.global_incidents || [];
+  if (incidents.length === 0) {
+    incDiv.innerHTML = '<span style="color:#8b949e">No active incidents</span>';
+  } else {
+    incDiv.innerHTML = incidents.map(i =>
+      `<div class="incident"><span class="severity ${i.severity}">${i.severity}</span>${i.summary}</div>`
+    ).join('');
+  }
+}
+
+async function sendChat() {
+  const input = document.getElementById('chat-input');
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = '';
+
+  const msgs = document.getElementById('chat-messages');
+  msgs.innerHTML += `<div class="chat-msg user">${msg}</div>`;
+  msgs.scrollTop = msgs.scrollHeight;
+
+  msgs.innerHTML += `<div class="chat-msg agent" id="thinking">Thinking...</div>`;
+
+  try {
+    const r = await fetch(API + '/api/v1/chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: msg}),
+    });
+    const data = await r.json();
+    document.getElementById('thinking')?.remove();
+    msgs.innerHTML += `<div class="chat-msg agent">${(data.response || data.error || 'No response').replace(/\n/g, '<br>')}</div>`;
+  } catch(e) {
+    document.getElementById('thinking')?.remove();
+    msgs.innerHTML += `<div class="chat-msg agent" style="color:#f85149">Error: ${e.message}</div>`;
+  }
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// System metrics (local node)
+async function refreshMetrics() {
+  // This only works if running on the same node — use health endpoint data
+  const health = await fetchJSON('/api/v1/health');
+  if (!health) return;
+  const div = document.getElementById('system-metrics');
+  div.innerHTML = `
+    <div class="metric"><span class="label">Clusters</span><span class="value">${health.clusters_total || 0}</span></div>
+    <div class="metric"><span class="label">Healthy</span><span class="value ok">${health.clusters_healthy || 0}</span></div>
+    <div class="metric"><span class="label">Incidents</span><span class="value ${(health.active_incidents||0) > 0 ? 'crit' : 'ok'}">${health.active_incidents || 0}</span></div>
+    <div class="metric"><span class="label">Status</span><span class="value ${health.region_status === 'healthy' ? 'ok' : 'warn'}">${health.region_status || health.global_status || '?'}</span></div>
+  `;
+}
+
+refresh();
+refreshMetrics();
+pollInterval = setInterval(() => { refresh(); refreshMetrics(); }, 10000);
+</script>
+</body>
+</html>

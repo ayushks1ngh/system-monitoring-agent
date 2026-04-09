@@ -1,0 +1,18 @@
+# config/collectors.yaml
+collectors:
+  system:
+    enabled: true
+    interval_seconds: 10
+  kubernetes:
+    enabled: false
+    interval_seconds: 15
+    namespaces: []  # empty = all
+  docker:
+    enabled: false
+    interval_seconds: 15
+  logs:
+    enabled: true
+    sources:
+      - type: journald
+      - type: file
+        paths: ["/var/log/syslog", "/var/log/auth.log"]
