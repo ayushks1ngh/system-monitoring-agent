@@ -170,3 +170,7 @@ python -m evals.test_model
 - Region and global planes each run as a single replica.
 - Logs, Prometheus, CloudWatch and X-Ray are queried during investigations, not watched continuously.
 - The dashboard has one shared password and the API uses shared keys, so user names in the audit log are not verified.
+
+## License
+
+[MIT](LICENSE)
