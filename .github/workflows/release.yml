@@ -15,8 +15,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { image: sma, context: . }
-          - { image: sma-dashboard, context: DevOps_Agent }
+          - { image: sma, context: backend }
+          - { image: sma-dashboard, context: dashboard }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

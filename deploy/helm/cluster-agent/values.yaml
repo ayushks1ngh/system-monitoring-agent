@@ -1,0 +1,21 @@
+image:
+  repository: ghcr.io/ayushks1ngh/sma
+  tag: "" # defaults to appVersion
+  pullPolicy: IfNotPresent
+
+# Region plane URL. The default matches: helm install region-plane deploy/helm/region-plane -n sma
+regionEndpoint: "http://region-plane.sma.svc:8080"
+clusterId: "" # prefix for the per-node id, e.g. "prod" gives "prod-<node name>"
+
+auth:
+  existingSecret: sma-auth # needs key: cluster-api-key
+
+pollInterval: 10
+collectKubernetes: true # report crash loops, OOM kills and image errors of pods on each node
+tolerations: []
+
+resources:
+  limits: { memory: 256Mi, cpu: 200m }
+  requests: { memory: 128Mi, cpu: 50m }
+
+env: {}

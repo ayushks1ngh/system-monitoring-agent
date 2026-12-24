@@ -30,12 +30,12 @@ flowchart LR
 
 | Component | Role | Source |
 |---|---|---|
-| Cluster agent | Runs on each node, collects metrics, detects anomalies | `cluster/` |
-| Region plane | Correlates events into incidents, runs AI triage, holds approvals and the audit log | `region/` |
-| Global plane | Combines regions and pushes configuration to them | `global_plane/` |
-| Dashboard | Next.js interface for incidents, chat, approvals and audit | `DevOps_Agent/` |
+| Cluster agent | Runs on each node, collects metrics, detects anomalies | `backend/cluster/` |
+| Region plane | Correlates events into incidents, runs AI triage, holds approvals and the audit log | `backend/region/` |
+| Global plane | Combines regions and pushes configuration to them | `backend/global_plane/` |
+| Dashboard | Next.js interface for incidents, chat, approvals and audit | `dashboard/` |
 
-The HTTP API is described in [`openapi.yaml`](openapi.yaml), and design decisions in [`.lock/decisions.md`](.lock/decisions.md).
+The HTTP API is described in [`docs/openapi.yaml`](docs/openapi.yaml), and design decisions in [`docs/decisions.md`](docs/decisions.md).
 
 ## Quick start
 
@@ -53,13 +53,9 @@ Set `SMA_USER_API_KEY`, `SMA_CLUSTER_API_KEY` and `DASHBOARD_PASSWORD` in `.env`
 docker compose up --build
 ```
 
-| Service | URL |
-|---|---|
-| Dashboard | http://localhost:3000 |
-| Region API | http://localhost:8080 |
-| Global API | http://localhost:9090 |
+Compose starts the dashboard on port 3000, the region API on 8080 and the global API on 9090. They are reachable only from the machine running them.
 
-Log in to the dashboard with any user name and your `DASHBOARD_PASSWORD`. The user name is recorded in the audit log.
+Open the dashboard and log in with any user name and your `DASHBOARD_PASSWORD`. The user name is recorded in the audit log.
 
 ### Enable AI features
 
@@ -78,6 +74,7 @@ If the model is unreachable, the region plane keeps retrying and enables AI feat
 The agent also runs on a single machine without Docker. Requires Python 3.11+.
 
 ```bash
+cd backend
 pip install -r requirements.txt
 python main.py health
 ```
@@ -105,10 +102,10 @@ kubectl -n sma create secret generic sma-auth \
   --from-literal=cluster-api-key="$(openssl rand -hex 32)" \
   --from-literal=dashboard-password="$(openssl rand -hex 32)"
 
-helm install region-plane  helm/region-plane  -n sma
-helm install cluster-agent helm/cluster-agent -n sma --set clusterId=prod
-helm install dashboard     helm/dashboard     -n sma
-helm install global-plane  helm/global-plane  -n sma \
+helm install region-plane  deploy/helm/region-plane  -n sma
+helm install cluster-agent deploy/helm/cluster-agent -n sma --set clusterId=prod
+helm install dashboard     deploy/helm/dashboard     -n sma
+helm install global-plane  deploy/helm/global-plane  -n sma \
   --set regions.local=http://region-plane.sma.svc:8080
 ```
 
@@ -118,7 +115,7 @@ helm install global-plane  helm/global-plane  -n sma \
 
 ## Configuration
 
-Secrets and connections are environment variables, listed in [`.env.example`](.env.example). Behaviour is set in `config/`:
+Secrets and connections are environment variables, listed in [`.env.example`](.env.example). Behaviour is set in `backend/config/`:
 
 | File | Controls |
 |---|---|
@@ -146,23 +143,34 @@ Secrets and connections are environment variables, listed in [`.env.example`](.e
 - Without API keys, the servers listen only on `127.0.0.1`.
 
 > [!NOTE]
-> When disk space is low, the cluster agent deletes files in `/tmp` (or `SMA_TMP_DIR`) that have been untouched for 24 hours. To turn this off, remove `clear_tmp_files` from `config/approved_actions.yaml`.
+> When disk space is low, the cluster agent deletes files in `/tmp` (or `SMA_TMP_DIR`) that have been untouched for 24 hours. To turn this off, remove `clear_tmp_files` from `backend/config/approved_actions.yaml`.
 
 ## Development
 
+```
+backend/     Python agent, region plane and global plane
+  config/    Thresholds, approvals and other settings
+  skills/    Runbooks the agent follows
+  tests/     Backend tests
+dashboard/   Next.js web dashboard
+deploy/      Helm charts and an optional Compose override
+docs/        API reference, decisions and original design documents
+scripts/     Development and test scripts
+```
+
+Run the region plane and dashboard from source:
+
 ```bash
-# Region plane and dashboard from source
-(cd DevOps_Agent && npm ci)
-./start.sh
+pip install -r backend/requirements.txt
+(cd dashboard && npm ci)
+./scripts/dev.sh
+```
 
-# Backend tests, no model credentials needed
-python -m evals.test_agent
-python -m evals.test_integration
-python -m evals.test_distributed
-python -m evals.test_model
+Run the tests, which need no model credentials:
 
-# Build and check the full Compose stack, then remove it
-./scripts/smoke.sh
+```bash
+(cd backend && for t in agent integration distributed model; do python -m tests.test_$t || break; done)
+./scripts/smoke.sh   # builds and checks the full Compose stack, then removes it
 ```
 
 ## Limitations

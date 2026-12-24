@@ -21,8 +21,10 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
-      - run: python -m evals.${{ matrix.suite }}
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - run: python -m tests.${{ matrix.suite }}
+        working-directory: backend
 
   audit:
     runs-on: ubuntu-latest
@@ -31,20 +33,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: pip install pip-audit && pip-audit --disable-pip -r requirements.txt
+      - run: pip install pip-audit && pip-audit --disable-pip -r backend/requirements.txt
 
   dashboard:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: DevOps_Agent
+        working-directory: dashboard
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: DevOps_Agent/package-lock.json
+          cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -58,7 +60,7 @@ jobs:
         with:
           version: v3.22.2
       - run: |
-          for chart in helm/*/; do
+          for chart in deploy/helm/*/; do
             helm lint --strict "$chart"
             helm template test "$chart" > /dev/null
           done

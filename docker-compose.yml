@@ -19,7 +19,7 @@ x-health: &health
 services:
   region:
     <<: *sma
-    build: .
+    build: ./backend
     command: ["region", "--headless", "--id", "local", "--port", "8080"]
     env_file: .env
     environment:
@@ -60,7 +60,7 @@ services:
       region: { condition: service_healthy }
 
   dashboard:
-    build: ./DevOps_Agent
+    build: ./dashboard
     image: sma-dashboard:local
     restart: unless-stopped
     init: true

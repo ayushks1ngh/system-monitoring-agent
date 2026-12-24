@@ -1,0 +1,243 @@
+openapi: "3.0.3"
+info:
+  title: System Monitoring Agent API
+  version: "1.0.0"
+  description: AI-native infrastructure monitoring agent — region and global plane APIs.
+
+servers:
+  - url: https://region.example.com
+    description: Region plane
+  - url: https://global.example.com
+    description: Global plane
+
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+
+  schemas:
+    Event:
+      type: object
+      required: [event_id, severity, type, summary]
+      properties:
+        event_id: { type: string }
+        timestamp: { type: number }
+        type: { type: string, enum: [anomaly, alert, incident, remediation, resolution] }
+        severity: { type: string, enum: [critical, warning, info] }
+        category: { type: string }
+        summary: { type: string }
+        source:
+          type: object
+          properties:
+            cluster: { type: string }
+            region: { type: string }
+            node: { type: string }
+            service: { type: string }
+            pod: { type: string }
+        metrics: { type: object }
+        context: { type: object }
+        detection_method: { type: string }
+        remediation: { type: object }
+
+    HealthResponse:
+      type: object
+      properties:
+        region_status: { type: string }
+        clusters_total: { type: integer }
+        clusters_healthy: { type: integer }
+        clusters: { type: object }
+        active_incidents: { type: integer }
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /readyz:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        "200":
+          description: Ready
+
+  /api/v1/health:
+    get:
+      summary: Get health status of the plane and connected clusters/regions
+      responses:
+        "200":
+          description: Health summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "401":
+          description: Unauthorized
+
+  /api/v1/clusters:
+    get:
+      summary: List connected clusters and their status
+      responses:
+        "200":
+          description: Cluster list
+
+  /api/v1/incidents:
+    get:
+      summary: List recent incidents
+      parameters:
+        - name: user
+          in: query
+          schema: { type: string }
+          description: Filter by team scope for this user
+      responses:
+        "200":
+          description: Incident list
+
+  /api/v1/events:
+    post:
+      summary: Ingest a single event from a cluster agent
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cluster_id, event]
+              properties:
+                cluster_id: { type: string }
+                event: { $ref: "#/components/schemas/Event" }
+      responses:
+        "200":
+          description: Accepted
+        "400":
+          description: Invalid payload
+        "401":
+          description: Unauthorized
+
+  /api/v1/events/batch:
+    post:
+      summary: Ingest a batch of events
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cluster_id: { type: string }
+                events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+      responses:
+        "200":
+          description: Accepted
+
+  /api/v1/heartbeat:
+    post:
+      summary: Cluster agent heartbeat
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cluster_id: { type: string }
+                timestamp: { type: number }
+                status: { type: string, enum: [healthy, degraded, unhealthy] }
+                pending_events: { type: integer }
+      responses:
+        "200":
+          description: OK
+
+  /api/v1/approvals:
+    get:
+      summary: List actions waiting for human approval (region plane only)
+      responses:
+        "200":
+          description: Pending approvals
+
+  /api/v1/approvals/{id}/{decision}:
+    post:
+      summary: Approve (and run) or reject a pending action (region plane only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: decision, in: path, required: true, schema: { type: string, enum: [approve, reject] } }
+      responses:
+        "200":
+          description: Decision recorded
+        "403":
+          description: SMA_USER_API_KEY is not configured
+        "409":
+          description: Unknown, used or expired approval, or the action failed
+
+  /api/v1/config:
+    get:
+      summary: Get current configuration
+      responses:
+        "200":
+          description: Config
+    post:
+      summary: Push config update (global plane only)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                thresholds: { type: object }
+                approved_actions: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: Config pushed
+
+  /api/v1/chat:
+    post:
+      summary: Send a conversational query to the agent (global plane)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, example: "What's the health across all regions?" }
+      responses:
+        "200":
+          description: Agent response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  response: { type: string }
+
+  /api/v1/regions:
+    get:
+      summary: List connected regions (global plane only)
+      responses:
+        "200":
+          description: Region list
