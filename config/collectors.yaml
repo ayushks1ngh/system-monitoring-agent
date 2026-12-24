@@ -1,18 +1,9 @@
 # config/collectors.yaml
+# Node metrics (CPU, memory, disk, load) are always collected.
+# SMA_COLLECT_KUBERNETES / SMA_COLLECT_DOCKER=true|false override "enabled".
 collectors:
-  system:
-    enabled: true
-    interval_seconds: 10
-  kubernetes:
+  kubernetes:         # crash loops, image pull errors, OOM kills, repeated restarts
+    enabled: false    # the Helm chart turns this on
+    namespaces: []    # empty = all
+  docker:             # unhealthy or restarting containers (needs the Docker socket)
     enabled: false
-    interval_seconds: 15
-    namespaces: []  # empty = all
-  docker:
-    enabled: false
-    interval_seconds: 15
-  logs:
-    enabled: true
-    sources:
-      - type: journald
-      - type: file
-        paths: ["/var/log/syslog", "/var/log/auth.log"]

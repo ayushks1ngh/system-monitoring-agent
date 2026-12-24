@@ -18,7 +18,10 @@ def get_model():
 
     cfg = load_model_config()
     provider = os.environ.get("MODEL_PROVIDER", cfg.get("provider", "bedrock"))
-    model_id = os.environ.get("MODEL_ID", cfg.get("model_id", "moonshotai.kimi-k2.5"))
+    # The configured model id belongs to the configured provider only
+    model_id = os.environ.get("MODEL_ID") or (cfg.get("model_id") if provider == cfg.get("provider") else None)
+    if not model_id:
+        raise ValueError(f"Set MODEL_ID to a model offered by '{provider}'")
     region = os.environ.get("AWS_REGION", cfg.get("region", "ap-south-1"))
 
     if provider == "bedrock":
@@ -26,14 +29,20 @@ def get_model():
         _cached_model = BedrockModel(model_id=model_id, region_name=region)
     elif provider == "openai":
         from strands.models.openai import OpenAIModel
-        _cached_model = OpenAIModel(model_id=model_id) if model_id else OpenAIModel()
+        _cached_model = OpenAIModel(model_id=model_id)
     elif provider == "anthropic":
         from strands.models.anthropic import AnthropicModel
-        _cached_model = AnthropicModel(model_id=model_id) if model_id else AnthropicModel()
+        _cached_model = AnthropicModel(model_id=model_id)
     else:
         raise ValueError(f"Unknown provider: {provider}")
 
     return _cached_model
+
+
+def ping_model():
+    """Send one tiny request; raises if the model cannot be used."""
+    from strands import Agent
+    Agent(model=get_model(), callback_handler=None)("ping")
 
 
 def get_trace_attributes(**extra) -> dict:

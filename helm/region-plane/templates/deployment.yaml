@@ -2,42 +2,74 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
-  labels:
-    app: sma-region-plane
+  labels: &labels
+    app.kubernetes.io/name: sma-region-plane
+    app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  # Incidents, approvals and cluster health live in one process, so this must stay at 1.
+  replicas: 1
+  strategy: { type: Recreate }
   selector:
-    matchLabels:
-      app: sma-region-plane
+    matchLabels: *labels
   template:
     metadata:
-      labels:
-        app: sma-region-plane
+      labels: *labels
     spec:
+      serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: region
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["python", "main.py", "region", "--headless"]
+          args: ["region", "--headless"]
           env:
             - name: REGION_ID
               value: {{ .Values.regionId | default .Release.Name | quote }}
             - name: REGION_PORT
               value: {{ .Values.service.port | quote }}
+            - name: SMA_BIND_HOST
+              value: "0.0.0.0"
+            - name: SMA_USER_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.existingSecret }}, key: user-api-key } }
+            - name: SMA_CLUSTER_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.existingSecret }}, key: cluster-api-key } }
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+          {{- with .Values.extraEnvFromSecret }}
+          envFrom:
+            - secretRef: { name: {{ . }} }
+          {{- end }}
           ports:
-            - containerPort: {{ .Values.service.port }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            - { name: http, containerPort: {{ .Values.service.port }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
           readinessProbe:
-            httpGet:
-              path: /api/v1/health
-              port: {{ .Values.service.port }}
-            initialDelaySeconds: 5
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 10
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim: { claimName: {{ .Release.Name }} }
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - { name: tmp, emptyDir: {} }
 ---
 apiVersion: v1
 kind: Service
@@ -45,7 +77,23 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   selector:
-    app: sma-region-plane
+    app.kubernetes.io/name: sma-region-plane
+    app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - port: {{ .Values.service.port }}
-      targetPort: {{ .Values.service.port }}
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http }
+{{- if .Values.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep # incident history survives helm uninstall
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests: { storage: {{ .Values.persistence.size }} }
+{{- end }}

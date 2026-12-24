@@ -2,17 +2,16 @@
 
 import sqlite3
 import time
-import os
 import threading
 from strands import tool
+from config_loader import data_path
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "accuracy.db")
 _local = threading.local()
 
 
 def _get_conn():
     if not hasattr(_local, "conn"):
-        _local.conn = sqlite3.connect(DB_PATH)
+        _local.conn = sqlite3.connect(data_path("accuracy.db"), timeout=10)
         _local.conn.execute("""
             CREATE TABLE IF NOT EXISTS feedback (
                 incident_id TEXT PRIMARY KEY,

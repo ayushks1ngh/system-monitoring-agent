@@ -1,21 +1,35 @@
 image:
-  repository: sma/region-plane
-  tag: latest
+  repository: ghcr.io/ayushks1ngh/sma
+  tag: "" # defaults to appVersion
   pullPolicy: IfNotPresent
 
-replicaCount: 2
-regionId: ""
+regionId: "" # defaults to the release name
 
 service:
   port: 8080
 
+auth:
+  existingSecret: sma-auth # needs keys: user-api-key, cluster-api-key
+
+# Optional secret whose keys become env vars (model, Slack, PagerDuty credentials)
+extraEnvFromSecret: ""
+
+serviceAccount:
+  annotations: {} # e.g. eks.amazonaws.com/role-arn for Bedrock access
+
+remediation:
+  # Namespaces where the agent may restart pods, and scale or roll back after approval.
+  # Empty means read-only.
+  namespaces: []
+
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+
 resources:
-  limits:
-    memory: 2Gi
-    cpu: "1"
-  requests:
-    memory: 512Mi
-    cpu: 250m
+  limits: { memory: 1Gi, cpu: "1" }
+  requests: { memory: 256Mi, cpu: 100m }
 
 env:
-  AWS_REGION: "us-east-1"
+  AWS_REGION: "ap-south-1"

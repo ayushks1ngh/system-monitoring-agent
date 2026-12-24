@@ -3,17 +3,16 @@
 import sqlite3
 import time
 import json
-import os
 import threading
 from strands import tool
+from config_loader import data_path
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "incidents.db")
 _local = threading.local()
 
 
 def _get_conn():
     if not hasattr(_local, "conn"):
-        _local.conn = sqlite3.connect(DB_PATH)
+        _local.conn = sqlite3.connect(data_path("incidents.db"), timeout=10)
         _local.conn.execute("""
             CREATE TABLE IF NOT EXISTS incidents (
                 id TEXT PRIMARY KEY,
@@ -38,22 +37,42 @@ def save_incident(incident_id: str, severity: str, category: str, summary: str,
                   cluster: str = "", region: str = "", details: dict = None):
     conn = _get_conn()
     conn.execute(
-        """INSERT OR REPLACE INTO incidents
+        """INSERT INTO incidents
            (id, timestamp, severity, category, summary, root_cause, resolution, status, cluster, region, details)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET severity=excluded.severity, details=excluded.details,
+             status=excluded.status, root_cause=COALESCE(NULLIF(excluded.root_cause, ''), root_cause),
+             resolution=COALESCE(NULLIF(excluded.resolution, ''), resolution)""",
         (incident_id, time.time(), severity, category, summary,
          root_cause, resolution, status, cluster, region, json.dumps(details or {})),
     )
     conn.commit()
 
 
+def set_root_cause(incident_id: str, analysis: str):
+    """Store the triage result, both for search and in the details used to restore state."""
+    conn = _get_conn()
+    conn.execute("UPDATE incidents SET root_cause=?, details=json_set(details, '$.analysis', ?) WHERE id=?",
+                 (analysis, analysis, incident_id))
+    conn.commit()
+
+
 def resolve_incident(incident_id: str, resolution: str):
     conn = _get_conn()
     conn.execute(
-        "UPDATE incidents SET status='resolved', resolution=?, root_cause=? WHERE id=?",
-        (resolution, resolution, incident_id),
+        "UPDATE incidents SET status='resolved', resolution=? WHERE id=?",
+        (resolution, incident_id),
     )
     conn.commit()
+
+
+def load_open_incidents(region: str, limit: int = 200) -> list[dict]:
+    """Return the stored details of open incidents for a region, oldest first."""
+    rows = _get_conn().execute(
+        "SELECT details FROM incidents WHERE status='open' AND region=? ORDER BY timestamp DESC LIMIT ?",
+        (region, limit),
+    ).fetchall()
+    return [json.loads(r[0]) for r in reversed(rows)]
 
 
 @tool

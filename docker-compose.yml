@@ -1,16 +1,84 @@
+# Full local stack: cluster agent -> region plane -> global plane, plus the dashboard.
+# First run: cp .env.example .env and set the two SMA_* keys and DASHBOARD_PASSWORD, then: docker compose up --build
+
+x-sma: &sma
+  image: sma:local
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-health: &health
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 10s
+
 services:
-  agent:
+  region:
+    <<: *sma
     build: .
-    command: ["chat"]
+    command: ["region", "--headless", "--id", "local", "--port", "8080"]
+    env_file: .env
     environment:
-      - AWS_REGION=${AWS_REGION:-us-east-1}
-      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}
-      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:-}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./config:/app/config
-      - ./skills:/app/skills
-    ports:
-      - "8080:8080"
-      - "3000:3000"
+      SMA_USER_API_KEY: ${SMA_USER_API_KEY:?set SMA_USER_API_KEY in .env}
+      SMA_CLUSTER_API_KEY: ${SMA_CLUSTER_API_KEY:?set SMA_CLUSTER_API_KEY in .env}
+      SMA_BIND_HOST: 0.0.0.0
+    volumes: ["region-data:/data"]
+    ports: ["127.0.0.1:${REGION_HOST_PORT:-8080}:8080"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"]
+
+  global:
+    <<: *sma
+    command: ["global", "--headless", "--port", "9090", "--regions", '{"local":"http://region:8080"}']
+    env_file: .env
+    environment:
+      SMA_USER_API_KEY: ${SMA_USER_API_KEY:?set SMA_USER_API_KEY in .env}
+      SMA_BIND_HOST: 0.0.0.0
+    volumes: ["global-data:/data"]
+    ports: ["127.0.0.1:${GLOBAL_HOST_PORT:-9090}:9090"]
+    depends_on:
+      region: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9090/readyz', timeout=3)"]
+
+  cluster-agent:
+    <<: *sma
+    command: ["cluster"]
+    environment: # only what it needs: no model or notification credentials
+      CLUSTER_ID: ${CLUSTER_ID:-local-cluster}
+      REGION_URL: http://region:8080
+      SMA_CLUSTER_API_KEY: ${SMA_CLUSTER_API_KEY:?set SMA_CLUSTER_API_KEY in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-WARNING}
+    volumes: ["cluster-data:/data"]
+    depends_on:
+      region: { condition: service_healthy }
+
+  dashboard:
+    build: ./DevOps_Agent
+    image: sma-dashboard:local
     restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SMA_API_URL: http://region:8080
+      SMA_USER_API_KEY: ${SMA_USER_API_KEY:?set SMA_USER_API_KEY in .env}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?set DASHBOARD_PASSWORD in .env}
+    # The login is plain HTTP: put TLS in front before opening this beyond localhost
+    ports: ["127.0.0.1:${DASHBOARD_HOST_PORT:-3000}:3000"]
+    depends_on:
+      region: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+
+volumes:
+  region-data:
+  global-data:
+  cluster-data:

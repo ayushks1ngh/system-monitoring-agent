@@ -1,0 +1,14 @@
+.git
+.github
+.lock
+.env
+.env.*
+.venv
+**/__pycache__
+*.db
+*.db-shm
+*.db-wal
+audit.log
+config_overrides.json
+DevOps_Agent
+helm

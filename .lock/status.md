@@ -7,6 +7,11 @@
 **Status:** ✅ ALL PRD REQUIREMENTS COMPLETE + PRODUCTION HARDENED  
 **Model:** `moonshotai.kimi-k2.5` on `ap-south-1` (configurable via `MODEL_ID` / `AWS_REGION` env vars)
 
+> **Correction, 2026-12-24.** The "complete" claims below were not accurate. The cluster agent crashed
+> when given a region URL, the authenticated global endpoints failed, config push was ignored, rollback only
+> restarted pods, approvals could not be granted, and CI never passed. These are fixed and covered by
+> `evals/test_distributed.py`. Remaining gaps are listed under "Known limits" in `README.md`.
+
 ---
 
 ## What's Done — Everything in the PRD

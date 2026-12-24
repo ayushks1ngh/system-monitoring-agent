@@ -3,11 +3,13 @@
 import sys
 import os
 import json
+import tempfile
 import time
 import threading
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["SMA_DATA_DIR"] = tempfile.mkdtemp(prefix="sma-test-")  # never touch real state
 
 
 def _start_region(port):

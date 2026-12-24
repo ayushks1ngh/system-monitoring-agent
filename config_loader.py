@@ -3,7 +3,28 @@
 import os
 import yaml
 
-CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_DIR = os.path.join(BASE_DIR, "config")
+
+
+def data_path(filename: str) -> str:
+    """Path for a runtime state file. Set SMA_DATA_DIR to keep state on a volume."""
+    folder = os.environ.get("SMA_DATA_DIR") or BASE_DIR
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, filename)
+
+
+def flatten_thresholds(data: dict) -> dict:
+    """Accept {"cpu_percent": {"warning": 75}} or {"cpu_percent.warning": 75}; return the flat form."""
+    flat = {}
+    for key, value in data.items():
+        for level, v in (value.items() if isinstance(value, dict) else [(None, value)]):
+            name = f"{key}.{level}" if level else key
+            if name.rpartition(".")[2] not in ("warning", "critical") or \
+                    isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"Invalid threshold: {name}={v!r}")
+            flat[name] = v
+    return flat
 
 
 def load_yaml(filename: str) -> dict:
@@ -16,11 +37,7 @@ def load_yaml(filename: str) -> dict:
 
 def load_thresholds() -> dict:
     data = load_yaml("thresholds.yaml")
-    flat = {}
-    for metric, levels in data.get("thresholds", {}).items():
-        for level, value in levels.items():
-            flat[f"{metric}.{level}"] = value
-    return flat
+    return flatten_thresholds(data.get("thresholds", {}))
 
 
 def load_approved_actions() -> dict:

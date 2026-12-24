@@ -1,6 +1,7 @@
 """Region client — polls region planes for health and incidents."""
 
 import logging
+import os
 import requests
 
 logger = logging.getLogger("sma.global.region_client")
@@ -13,10 +14,14 @@ class RegionClient:
         self.region_id = region_id
         self.url = url.rstrip("/")
         self.connected = False
+        self._headers = {}
+        key = os.environ.get("SMA_USER_API_KEY", "")
+        if key:
+            self._headers["X-API-Key"] = key
 
     def get_health(self) -> dict | None:
         try:
-            resp = requests.get(f"{self.url}/api/v1/health", timeout=5)
+            resp = requests.get(f"{self.url}/api/v1/health", headers=self._headers, timeout=5)
             resp.raise_for_status()
             self.connected = True
             data = resp.json()
@@ -29,7 +34,7 @@ class RegionClient:
 
     def get_incidents(self, limit: int = 50) -> list:
         try:
-            resp = requests.get(f"{self.url}/api/v1/incidents", timeout=5)
+            resp = requests.get(f"{self.url}/api/v1/incidents", headers=self._headers, timeout=5)
             resp.raise_for_status()
             self.connected = True
             data = resp.json()
@@ -42,7 +47,7 @@ class RegionClient:
 
     def get_clusters(self) -> dict:
         try:
-            resp = requests.get(f"{self.url}/api/v1/clusters", timeout=5)
+            resp = requests.get(f"{self.url}/api/v1/clusters", headers=self._headers, timeout=5)
             resp.raise_for_status()
             self.connected = True
             return resp.json().get("clusters", {})
@@ -52,7 +57,7 @@ class RegionClient:
 
     def push_config(self, config: dict) -> bool:
         try:
-            resp = requests.post(f"{self.url}/api/v1/config/update", json=config, timeout=5)
+            resp = requests.post(f"{self.url}/api/v1/config/update", json=config, headers=self._headers, timeout=5)
             resp.raise_for_status()
             return True
         except requests.RequestException as e:

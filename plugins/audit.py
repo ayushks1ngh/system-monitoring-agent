@@ -1,15 +1,16 @@
 """Audit logger — logs every agent action."""
 
 import json
-import time
+import os
+import threading
 import logging
-from pathlib import Path
+from config_loader import data_path
 from models import AuditEntry
 from plugins.secrets_scanner import redact
 
 logger = logging.getLogger("sma.audit")
 
-AUDIT_LOG_PATH = Path(__file__).parent.parent / "audit.log"
+_write_lock = threading.Lock()
 
 
 def log_action(entry: AuditEntry):
@@ -26,15 +27,17 @@ def log_action(entry: AuditEntry):
     line = json.dumps(record)
     logger.info(line)
 
-    with open(AUDIT_LOG_PATH, "a") as f:
+    with _write_lock, open(data_path("audit.log"), "a") as f:
         f.write(line + "\n")
 
 
 def get_recent_actions(limit: int = 20) -> list[dict]:
     """Read recent audit log entries."""
-    if not AUDIT_LOG_PATH.exists():
+    path = data_path("audit.log")
+    if not os.path.exists(path):
         return []
-    lines = AUDIT_LOG_PATH.read_text().strip().split("\n")
+    with open(path) as f:
+        lines = f.read().strip().split("\n")
     entries = []
     for line in lines[-limit:]:
         try:

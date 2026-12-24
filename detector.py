@@ -7,6 +7,10 @@ from collections import deque
 from models import Event, EventSource
 
 
+def fmt(key: str, value: float) -> str:
+    return f"{value:.1f}%" if key.endswith("_percent") else f"{value:.2f}"
+
+
 class MetricBuffer:
     """Ring buffer for time-series metrics."""
 
@@ -43,7 +47,7 @@ class AnomalyDetector:
             ("cpu_percent", "cpu"),
             ("memory_percent", "memory"),
             ("disk_percent", "disk"),
-            ("load_avg_1m", "cpu"),
+            ("load_per_core", "cpu"),
         ]
 
         for metric_key, category in checks:
@@ -64,10 +68,10 @@ class AnomalyDetector:
 
         if crit and value >= crit:
             return self._make_event(key, value, category, "critical", "threshold",
-                                     f"{key} at {value}% (critical threshold {crit}%)")
+                                     f"{key} at {fmt(key, value)} (critical threshold {fmt(key, crit)})")
         if warn and value >= warn:
             return self._make_event(key, value, category, "warning", "threshold",
-                                     f"{key} at {value}% (warning threshold {warn}%)")
+                                     f"{key} at {fmt(key, value)} (warning threshold {fmt(key, warn)})")
 
         # Z-score check (needs history)
         values = self.buffer.values(key)
@@ -80,7 +84,7 @@ class AnomalyDetector:
                     severity = "critical" if abs(z) >= 5.0 else "warning"
                     return self._make_event(
                         key, value, category, severity, "zscore",
-                        f"{key} anomaly: z-score={z:.1f} (value={value}, baseline={mean:.1f})"
+                        f"{key} anomaly: z-score={z:.1f} (value={fmt(key, value)}, baseline={fmt(key, mean)})"
                     )
 
         # Predictive check — linear trend extrapolation
@@ -92,7 +96,7 @@ class AnomalyDetector:
                     severity = "warning" if hours > 24 else "critical" if hours < 6 else "warning"
                     return self._make_event(
                         key, value, category, severity, "prediction",
-                        f"{key} trending: will breach {crit}% in ~{hours:.0f}h (current {value}%)"
+                        f"{key} trending: will breach {fmt(key, crit)} in ~{hours:.0f}h (current {fmt(key, value)})"
                     )
 
         return None
@@ -129,7 +133,7 @@ class AnomalyDetector:
         )
 
     def _should_emit(self, event: Event, now: float) -> bool:
-        fp = f"{event.source.node}:{event.category}:{event.severity}"
+        fp = f"{event.source.node}:{event.metrics.get('metric')}:{event.severity}"
         last = self.dedup.get(fp, 0)
         if now - last < self.dedup_cooldown:
             return False

@@ -2,41 +2,56 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: {{ .Release.Name }}
-  labels:
-    app: sma-cluster-agent
+  labels: &labels
+    app.kubernetes.io/name: sma-cluster-agent
+    app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   selector:
-    matchLabels:
-      app: sma-cluster-agent
+    matchLabels: *labels
   template:
     metadata:
-      labels:
-        app: sma-cluster-agent
+      labels: *labels
     spec:
       serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: {{ .Values.collectKubernetes }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: agent
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["python", "main.py", "cluster"]
+          args: ["cluster"]
           env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: CLUSTER_ID # one id per node, so heartbeats do not overwrite each other
+              value: "{{ with .Values.clusterId }}{{ . }}-{{ end }}$(NODE_NAME)"
             - name: REGION_URL
-              value: {{ .Values.regionEndpoint | quote }}
-            - name: CLUSTER_ID
-              value: {{ .Values.clusterId | default "" | quote }}
+              value: {{ required "regionEndpoint is required" .Values.regionEndpoint | quote }}
+            - name: SMA_COLLECT_KUBERNETES
+              value: {{ .Values.collectKubernetes | quote }}
             - name: POLL_INTERVAL
               value: {{ .Values.pollInterval | quote }}
+            - name: SMA_CLUSTER_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.existingSecret }}, key: cluster-api-key } }
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            - name: docker-sock
-              mountPath: /var/run/docker.sock
-              readOnly: true
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
       volumes:
-        - name: docker-sock
-          hostPath:
-            path: /var/run/docker.sock
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }

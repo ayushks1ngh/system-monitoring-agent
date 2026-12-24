@@ -2,42 +2,69 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
-  labels:
-    app: sma-global-plane
+  labels: &labels
+    app.kubernetes.io/name: sma-global-plane
+    app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  # Correlation state is in memory, so this must stay at 1. It is rebuilt by polling the regions.
+  replicas: 1
+  strategy: { type: Recreate }
   selector:
-    matchLabels:
-      app: sma-global-plane
+    matchLabels: *labels
   template:
     metadata:
-      labels:
-        app: sma-global-plane
+      labels: *labels
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: global
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["python", "main.py", "global", "--headless", "--regions", {{ .Values.regions | toJson | quote }}]
+          args: ["global", "--headless"]
           env:
             - name: GLOBAL_ID
               value: {{ .Values.globalId | quote }}
             - name: GLOBAL_PORT
               value: {{ .Values.service.port | quote }}
+            - name: REGION_URLS
+              value: {{ .Values.regions | toJson | quote }}
+            - name: SMA_BIND_HOST
+              value: "0.0.0.0"
+            - name: SMA_USER_API_KEY # also used to call the region planes
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.existingSecret }}, key: user-api-key } }
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+          {{- with .Values.extraEnvFromSecret }}
+          envFrom:
+            - secretRef: { name: {{ . }} }
+          {{- end }}
           ports:
-            - containerPort: {{ .Values.service.port }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          readinessProbe:
-            httpGet:
-              path: /api/v1/health
-              port: {{ .Values.service.port }}
+            - { name: http, containerPort: {{ .Values.service.port }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
             initialDelaySeconds: 10
-            periodSeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
 ---
 apiVersion: v1
 kind: Service
@@ -45,7 +72,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   selector:
-    app: sma-global-plane
+    app.kubernetes.io/name: sma-global-plane
+    app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - port: {{ .Values.service.port }}
-      targetPort: {{ .Values.service.port }}
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http }

@@ -4,6 +4,8 @@ import re
 import time
 import logging
 
+from config_loader import load_approved_actions
+
 logger = logging.getLogger("sma.safety")
 
 BLOCKED_PATTERNS = [
@@ -15,6 +17,7 @@ BLOCKED_PATTERNS = [
     r"curl.*\|\s*(bash|sh)",
 ]
 
+# Always enforced, whatever config/approved_actions.yaml says
 BLOCKED_TOOLS = {
     "delete_namespace", "delete_persistent_volume",
     "modify_network_policy", "exec_arbitrary_command",
@@ -23,6 +26,17 @@ BLOCKED_TOOLS = {
 APPROVAL_REQUIRED_TOOLS = {
     "scale_deployment", "rollback_deploy", "modify_resource_limits", "drain_node",
 }
+
+# Actions that change something. They need approval unless listed under auto_approved.
+REMEDIATION_TOOLS = APPROVAL_REQUIRED_TOOLS | {"restart_pod", "clear_tmp_files", "flush_cache"}
+
+_auto_approved_override: list | None = None
+
+
+def set_auto_approved(actions: list | None):
+    """Apply a list pushed by the global plane (None = use the config file)."""
+    global _auto_approved_override
+    _auto_approved_override = actions
 
 # Rate limits: {tool_name: (max_calls, window_seconds)}
 RATE_LIMITS = {
@@ -64,7 +78,8 @@ def check_safety(tool_name: str, tool_input: dict) -> tuple[str, str]:
         (action, reason) where action is 'proceed', 'block', 'approve', or 'rate_limited'
     """
     # Hard block by tool name
-    if tool_name in BLOCKED_TOOLS:
+    config = load_approved_actions()
+    if tool_name in BLOCKED_TOOLS or tool_name in config.get("blocked", []):
         reason = f"Tool '{tool_name}' is permanently blocked."
         logger.warning(f"BLOCKED: {reason}")
         return "block", reason
@@ -78,7 +93,9 @@ def check_safety(tool_name: str, tool_input: dict) -> tuple[str, str]:
             return "block", reason
 
     # Approval required
-    if tool_name in APPROVAL_REQUIRED_TOOLS:
+    auto = config.get("auto_approved", []) if _auto_approved_override is None else _auto_approved_override
+    if tool_name in APPROVAL_REQUIRED_TOOLS or tool_name in config.get("approval_required", []) or \
+            (tool_name in REMEDIATION_TOOLS and tool_name not in auto):
         reason = f"⚠️ '{tool_name}' requires human approval."
         return "approve", reason
 

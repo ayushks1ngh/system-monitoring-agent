@@ -1,0 +1,14 @@
+image:
+  repository: ghcr.io/ayushks1ngh/sma-dashboard
+  tag: "" # defaults to appVersion
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+apiUrl: "http://region-plane.sma.svc:8080"
+
+auth:
+  existingSecret: sma-auth # needs keys: user-api-key, dashboard-password
+
+resources:
+  limits: { memory: 256Mi, cpu: 500m }
+  requests: { memory: 96Mi, cpu: 50m }

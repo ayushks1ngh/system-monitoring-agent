@@ -1,7 +1,7 @@
 """Region Plane HTTP API — receives events from cluster agents, serves dashboard."""
 
 import json
-import time
+import os
 import logging
 import socketserver
 import threading
@@ -10,8 +10,9 @@ from urllib.parse import urlparse, parse_qs
 
 from models import Event
 from region.aggregator import EventAggregator
-from config_loader import load_thresholds, load_approved_actions
-from plugins.auth import check_cluster_auth, check_user_auth
+from config_loader import data_path, flatten_thresholds, load_thresholds, load_approved_actions
+from plugins import approvals, auth, safety
+from plugins.auth import check_cluster_auth, check_user_auth, send_cors_headers
 
 logger = logging.getLogger("sma.region.api")
 
@@ -21,17 +22,83 @@ class ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPS
     daemon_threads = True
 
 
+class ConfigStore:
+    """Effective cluster config: files in config/ plus overrides pushed by the global plane.
+
+    Overrides and their version are saved to disk, so a restart never moves the version
+    backwards (cluster agents ignore versions they have already seen).
+    """
+
+    def __init__(self):
+        self._path = data_path("config_overrides.json")
+        self._lock = threading.Lock()
+        self._data = {"version": 1, "thresholds": {}, "approved_actions": None}
+        if os.path.exists(self._path):
+            with open(self._path) as f:
+                self._data.update(json.load(f))
+        safety.set_auto_approved(self._data["approved_actions"])
+
+    def effective(self) -> dict:
+        with self._lock:
+            actions = self._data["approved_actions"]
+            return {
+                "version": self._data["version"],
+                "thresholds": {**load_thresholds(), **self._data["thresholds"]},
+                "approved_actions": load_approved_actions().get("auto_approved", [])
+                if actions is None else actions,
+            }
+
+    def update(self, body: dict) -> int:
+        """Validate and store overrides. Raises ValueError on bad input."""
+        thresholds = body.get("thresholds")
+        actions = body.get("approved_actions")
+        if thresholds is None and actions is None:
+            raise ValueError("Provide 'thresholds' and/or 'approved_actions'")
+        if thresholds is not None and not isinstance(thresholds, dict):
+            raise ValueError("'thresholds' must be an object")
+        flat = flatten_thresholds(thresholds or {})
+        if actions is not None:
+            # A push may narrow the locally approved list, never widen it.
+            allowed = load_approved_actions().get("auto_approved", [])
+            if not isinstance(actions, list) or any(a not in allowed for a in actions):
+                raise ValueError(f"'approved_actions' must be a subset of {allowed}")
+        with self._lock:
+            new = dict(self._data, version=self._data["version"] + 1)
+            new["thresholds"] = {**self._data["thresholds"], **flat}
+            if actions is not None:
+                new["approved_actions"] = actions
+            tmp = self._path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(new, f)
+            os.replace(tmp, self._path)
+            self._data = new
+            safety.set_auto_approved(new["approved_actions"])
+            return new["version"]
+
+
 class RegionAPIHandler(BaseHTTPRequestHandler):
     """HTTP API for the region plane."""
 
+    timeout = 30  # drop connections that stall
+
     aggregator: EventAggregator = None
-    config_version: int = 1
+    config_store: ConfigStore = None
     incidents: list = []
     chat_agent = None  # Set by RegionPlane if LLM available
+    investigate_fn = None  # Set by RegionPlane if LLM available
+    chat_lock = threading.Lock()  # a Strands agent handles one request at a time
 
     def do_POST(self):
         path = urlparse(self.path).path
-        body = self._read_body()
+        raw = auth.read_raw_body(self)
+        if raw is None:
+            self._respond(413, {"error": "Request body too large or malformed"})
+            return
+        if path == "/slack/actions":  # authenticated by Slack's request signature
+            from tools.slack_bot import handle_interaction
+            self._respond(*handle_interaction(self.headers, raw, self.investigate_fn))
+            return
+        body = self._parse(raw)
 
         # Cluster endpoints require cluster auth
         if path in ("/api/v1/events", "/api/v1/events/batch", "/api/v1/heartbeat"):
@@ -52,15 +119,15 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._handle_config_update(body)
         elif path == "/api/v1/chat":
             self._handle_chat(body)
+        elif path.startswith("/api/v1/approvals/"):
+            self._handle_approval(path)
         else:
             self._respond(404, {"error": "Not found"})
 
     def do_OPTIONS(self):
         """Handle CORS preflight."""
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization")
+        send_cors_headers(self)
         self.end_headers()
 
     def do_GET(self):
@@ -81,8 +148,9 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._serve_metrics()
             return
 
-        # All other GET endpoints require user auth
-        if not check_user_auth(self.headers):
+        # Cluster agents poll config with the cluster key; everything else needs the user key
+        cluster_ok = path == "/api/v1/config" and check_cluster_auth(self.headers)
+        if not cluster_ok and not check_user_auth(self.headers):
             self._respond(401, {"error": "Unauthorized"})
             return
 
@@ -98,6 +166,8 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._handle_system_metrics()
         elif path == "/api/v1/audit":
             self._handle_audit(params)
+        elif path == "/api/v1/approvals":
+            self._respond(200, {"approvals": approvals.list_pending()})
         else:
             self._respond(404, {"error": "Not found"})
 
@@ -138,15 +208,10 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
         self._respond(200, {"ok": True})
 
     def _handle_get_config(self, params: dict):
-        client_version = int(params.get("version", [0])[0])
-        if client_version >= self.config_version:
-            self._respond(200, {"version": self.config_version})
-            return
-        self._respond(200, {
-            "version": self.config_version,
-            "thresholds": load_thresholds(),
-            "approved_actions": load_approved_actions().get("auto_approved", []),
-        })
+        cfg = self.config_store.effective()
+        if self._int_param(params, "version", 0) >= cfg["version"]:
+            cfg = {"version": cfg["version"]}
+        self._respond(200, cfg)
 
     def _handle_health(self):
         clusters = self.aggregator.get_cluster_health()
@@ -166,10 +231,12 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
     def _handle_incidents(self, params=None):
         user = (params or {}).get("user", [None])[0]
         incidents_data = [
-            {"summary": i.primary.summary, "severity": i.primary.severity,
+            {"id": i.incident_id, "summary": i.primary.summary, "severity": i.severity,
+             "timestamp": i.primary.timestamp, "analysis": i.analysis,
+             "clusters": sorted({e.source.cluster for e in [i.primary] + i.related}),
              "related_count": len(i.related),
              "service": i.primary.source.service,
-             "namespace": i.primary.source.pod,
+             "namespace": i.primary.source.pod.rpartition("/")[0],
              "probable_root": i.probable_root.summary if i.probable_root else ""}
             for i in self.incidents[-50:]
         ]
@@ -182,9 +249,25 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
 
     def _handle_config_update(self, body: dict):
         """Accept config push from global plane."""
-        if "thresholds" in body:
-            self.config_version += 1
-        self._respond(200, {"ok": True, "version": self.config_version})
+        try:
+            version = self.config_store.update(body)
+        except ValueError as e:
+            self._respond(400, {"error": str(e)})
+            return
+        self._respond(200, {"ok": True, "version": version})
+
+    def _handle_approval(self, path: str):
+        """POST /api/v1/approvals/{id}/approve or /reject"""
+        parts = path.split("/")  # ['', 'api', 'v1', 'approvals', id, verb]
+        if len(parts) != 6 or parts[5] not in ("approve", "reject"):
+            self._respond(404, {"error": "Not found"})
+            return
+        if not auth.USER_API_KEY:
+            self._respond(403, {"error": "Set SMA_USER_API_KEY to use approvals over HTTP."})
+            return
+        out = approvals.resolve(parts[4], approve=parts[5] == "approve",
+                                by=auth.get_username(self.headers))
+        self._respond(200 if out["ok"] else 409, out)
 
     def _handle_chat(self, body: dict):
         query = body.get("query", "")
@@ -192,11 +275,12 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._respond(400, {"error": "Missing 'query' field"})
             return
         if not self.chat_agent:
-            self._respond(503, {"error": "LLM not available. Configure AWS credentials."})
+            self._respond(503, {"error": "AI model not available. Set the model credentials; the region plane reconnects by itself."})
             return
         try:
             from plugins.secrets_scanner import redact
-            response = self.chat_agent(query)
+            with self.chat_lock:
+                response = self.chat_agent(query)
             self._respond(200, {"response": redact(str(response))})
         except Exception as e:
             self._respond(500, {"error": str(e)})
@@ -209,18 +293,16 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._respond(500, {"error": str(e)})
 
     def _handle_audit(self, params=None):
-        limit = int((params or {}).get("limit", [50])[0])
+        limit = max(1, min(self._int_param(params, "limit", 50), 1000))
         from plugins.audit import get_recent_actions
         self._respond(200, {"entries": get_recent_actions(limit=limit)})
 
     def _handle_readyz(self):
-        clusters = self.aggregator.get_cluster_health()
-        healthy = all(c.get("status") == "healthy" for c in clusters.values()) if clusters else True
-        code = 200 if healthy else 503
-        self._respond(code, {"ready": healthy, "clusters": len(clusters)})
+        # Ready means "can serve". Tying this to cluster health would take the region out of
+        # rotation when a cluster fails, which then blocks the heartbeats that clear it.
+        self._respond(200, {"ready": True, "clusters": len(self.aggregator.get_cluster_health())})
 
     def _serve_dashboard(self):
-        import os
         html_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "index.html")
         if not os.path.exists(html_path):
             self._respond(404, {"error": "Dashboard not found"})
@@ -238,21 +320,25 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(get_metrics_text())
 
-    def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
-        if length == 0:
-            return {}
-        raw = self.rfile.read(length).decode()
+    @staticmethod
+    def _parse(raw: bytes) -> dict:
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
+            data = json.loads(raw)
+        except ValueError:
             return {}
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _int_param(params, name: str, default: int) -> int:
+        try:
+            return int((params or {}).get(name, [default])[0])
+        except ValueError:
+            return default
 
     def _respond(self, status: int, data: dict):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization")
+        send_cors_headers(self)
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 

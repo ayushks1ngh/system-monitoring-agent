@@ -28,6 +28,7 @@ import signal
 from config_loader import load_thresholds, load_yaml
 from detector import AnomalyDetector
 from plugins.secrets_scanner import redact
+from plugins.approvals import handle_cli_command
 from plugins.logging_setup import setup_logging
 
 # Load .env if present
@@ -39,11 +40,10 @@ except ImportError:
 
 setup_logging(os.environ.get("LOG_LEVEL", "WARNING"))
 
-_shutdown = threading.Event()
-
 
 def _handle_signal(signum, frame):
-    _shutdown.set()
+    # Every run loop already stops cleanly on KeyboardInterrupt.
+    raise KeyboardInterrupt
 
 
 signal.signal(signal.SIGTERM, _handle_signal)
@@ -72,7 +72,7 @@ class BackgroundMonitor:
             "cpu_percent": psutil.cpu_percent(interval=1),
             "memory_percent": mem.percent,
             "disk_percent": disk.percent,
-            "load_avg_1m": load[0],
+            "load_per_core": load[0] / (os.cpu_count() or 1),
         }
 
     def check(self) -> list:
@@ -140,6 +140,7 @@ def _try_build_chat_agent():
         agent = Agent(
             model=get_model(),
             system_prompt=CHAT_PROMPT,
+            callback_handler=None,  # the default prints raw, unredacted text
             tools=unique,
             conversation_manager=SlidingWindowConversationManager(window_size=20),
             trace_attributes=get_trace_attributes(agent_role="chat"),
@@ -173,7 +174,7 @@ def direct_health():
     print(f"  CPU:    {metrics['cpu_percent']}%  {status('cpu_percent', metrics['cpu_percent'])}")
     print(f"  Memory: {metrics['memory']['percent']}%  ({metrics['memory']['used_gb']}/{metrics['memory']['total_gb']} GB)  {status('memory_percent', metrics['memory']['percent'])}")
     print(f"  Disk:   {metrics['disk']['percent']}%  ({metrics['disk']['used_gb']}/{metrics['disk']['total_gb']} GB)  {status('disk_percent', metrics['disk']['percent'])}")
-    print(f"  Load:   {metrics['load_avg']['1m']} / {metrics['load_avg']['5m']} / {metrics['load_avg']['15m']}  {status('load_avg_1m', metrics['load_avg']['1m'])}")
+    print(f"  Load:   {metrics['load_avg']['1m']} / {metrics['load_avg']['5m']} / {metrics['load_avg']['15m']}  {status('load_per_core', metrics['load_avg']['1m'] / (os.cpu_count() or 1))}")
 
     # Docker check
     try:
@@ -238,7 +239,7 @@ def cmd_chat():
     t.start()
 
     print("System Monitoring Agent")
-    print("Type 'exit' to quit.\n")
+    print("Type 'exit' to quit, /approvals, /approve ID or /reject ID for pending actions.\n")
 
     while True:
         try:
@@ -249,6 +250,10 @@ def cmd_chat():
             continue
         if user_input.lower() in ("exit", "quit", "/quit"):
             break
+        handled = handle_cli_command(user_input, by=os.environ.get("USER", "cli"))
+        if handled is not None:
+            print(f"\n{handled}\n")
+            continue
         try:
             response = agent(user_input)
             print(f"\n{redact(str(response))}\n")
@@ -372,4 +377,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

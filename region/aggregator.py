@@ -35,17 +35,20 @@ class EventAggregator:
         return events
 
     def update_heartbeat(self, cluster_id: str, status: str, pending_events: int):
-        self._cluster_health[cluster_id] = {
-            "status": status,
-            "pending_events": pending_events,
-            "last_seen": time.time(),
-        }
+        with self._lock:
+            self._cluster_health[cluster_id] = {
+                "status": status,
+                "pending_events": pending_events,
+                "last_seen": time.time(),
+            }
 
     def get_cluster_health(self) -> dict:
         """Get health status of all known clusters."""
         now = time.time()
         result = {}
-        for cid, info in self._cluster_health.items():
+        with self._lock:
+            known = list(self._cluster_health.items())
+        for cid, info in known:
             age = now - info["last_seen"]
             result[cid] = {
                 "status": info["status"] if age < 120 else "unreachable",

@@ -13,6 +13,7 @@ from agents.prompts import CHAT_PROMPT, CAPACITY_PROMPT, POSTMORTEM_PROMPT
 from global_plane.region_client import RegionClient
 from global_plane.correlator import CrossRegionCorrelator, GlobalIncident
 from global_plane.api import GlobalAPIHandler, ReusableThreadingHTTPServer
+from plugins.auth import bind_host
 from plugins.secrets_scanner import redact
 from config_loader import load_thresholds, load_approved_actions
 from model_provider import get_model
@@ -31,7 +32,6 @@ class GlobalPlane:
         self.correlator = CrossRegionCorrelator()
         self.global_incidents: list[GlobalIncident] = []
         self._region_health: dict[str, dict] = {}
-        self._config_version = 1
         self._running = False
 
         for rid, url in (region_urls or {}).items():
@@ -86,7 +86,7 @@ class GlobalPlane:
             config = {}
             if thresholds:
                 config["thresholds"] = thresholds
-            if approved_actions:
+            if approved_actions is not None:
                 config["approved_actions"] = approved_actions
             results = {}
             for rid, client in regions_ref.items():
@@ -97,7 +97,8 @@ class GlobalPlane:
         def generate_postmortem(incident_summary: str) -> str:
             """Generate a postmortem report for a resolved incident.
             Pass the incident summary or ID."""
-            postmortem_agent = Agent(model=get_model(), system_prompt=POSTMORTEM_PROMPT, tools=[get_all_incidents])
+            postmortem_agent = Agent(model=get_model(), system_prompt=POSTMORTEM_PROMPT, tools=[get_all_incidents],
+                                     callback_handler=None)
             result = postmortem_agent(
                 f"Generate a postmortem for this incident: {incident_summary}\n"
                 "Use get_all_incidents to gather the event data."
@@ -107,7 +108,8 @@ class GlobalPlane:
         @tool
         def get_capacity_forecast() -> str:
             """Get capacity forecast across all regions based on current health data."""
-            capacity_agent = Agent(model=get_model(), system_prompt=CAPACITY_PROMPT, tools=[get_global_health, get_region_detail])
+            capacity_agent = Agent(model=get_model(), system_prompt=CAPACITY_PROMPT, tools=[get_global_health, get_region_detail],
+                                   callback_handler=None)
             result = capacity_agent(
                 "Analyze current health data across all regions and provide a capacity forecast. "
                 "Check each region's health and identify resources approaching limits."
@@ -130,6 +132,7 @@ class GlobalPlane:
                           "get_capacity_forecast for capacity planning, "
                           "and generate_postmortem for incident reports.",
             tools=tools,
+            callback_handler=None,
             conversation_manager=SlidingWindowConversationManager(window_size=20),
         )
 
@@ -147,7 +150,7 @@ class GlobalPlane:
                 if incidents:
                     self.correlator.ingest(rid, incidents)
 
-            # Cross-region correlation
+            # Cross-region correlation (each region incident is counted once)
             new_globals = self.correlator.correlate()
             if new_globals:
                 self.global_incidents.extend(new_globals)
@@ -164,7 +167,6 @@ class GlobalPlane:
         health_ref = self._region_health
         incidents_ref = self.global_incidents
         regions_ref = self.regions
-        config_version = self._config_version
 
         def get_health():
             total = len(regions_ref)
@@ -194,29 +196,36 @@ class GlobalPlane:
 
         def get_config():
             return {
-                "version": config_version,
                 "thresholds": load_thresholds(),
                 "approved_actions": load_approved_actions(),
             }
 
         def update_config(body):
-            for rid, client in regions_ref.items():
-                client.push_config(body)
-            return {"ok": True, "pushed_to": list(regions_ref.keys())}
+            results = {rid: client.push_config(body) for rid, client in regions_ref.items()}
+            return {"ok": all(results.values()),
+                    "pushed_to": [r for r, ok in results.items() if ok],
+                    "failed": [r for r, ok in results.items() if not ok]}
 
-        chat_agent = self._build_chat_agent()
+        chat = None
+        try:
+            chat_agent = self._build_chat_agent()
+            chat_lock = threading.Lock()  # a Strands agent handles one request at a time
 
-        def chat(query):
-            return redact(str(chat_agent(query)))
+            def chat(query):
+                with chat_lock:
+                    return redact(str(chat_agent(query)))
+        except Exception as e:
+            logger.warning(f"Chat agent not available: {e}")
 
-        GlobalAPIHandler.get_health_fn = get_health
-        GlobalAPIHandler.get_incidents_fn = get_incidents
-        GlobalAPIHandler.get_regions_fn = lambda: get_regions()
-        GlobalAPIHandler.get_config_fn = get_config
-        GlobalAPIHandler.update_config_fn = update_config
-        GlobalAPIHandler.chat_fn = chat
+        # staticmethod: a plain function on the class would be called with the handler as self
+        GlobalAPIHandler.get_health_fn = staticmethod(get_health)
+        GlobalAPIHandler.get_incidents_fn = staticmethod(get_incidents)
+        GlobalAPIHandler.get_regions_fn = staticmethod(get_regions)
+        GlobalAPIHandler.get_config_fn = staticmethod(get_config)
+        GlobalAPIHandler.update_config_fn = staticmethod(update_config)
+        GlobalAPIHandler.chat_fn = staticmethod(chat) if chat else None
 
-        server = ReusableThreadingHTTPServer(("0.0.0.0", self.api_port), GlobalAPIHandler)
+        server = ReusableThreadingHTTPServer((bind_host(), self.api_port), GlobalAPIHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         logger.info(f"Global API server on port {self.api_port}")

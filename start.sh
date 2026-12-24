@@ -1,44 +1,32 @@
 #!/bin/bash
+# Local dev: region plane on 8888 and the dashboard on 3000. For the full stack use docker compose.
 set -e
-DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$(dirname "$0")"
 
-# Kill any previous instances
-pkill -f "main.py region" 2>/dev/null || true
-sleep 1
+[ -f .venv/bin/activate ] && source .venv/bin/activate
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+trap 'exit 0' INT TERM
 
-echo "=== Starting System Monitoring Agent ==="
-
-# Start backend on 8888
-echo "[1/2] Starting backend on port 8888..."
-cd "$DIR"
-source .venv/bin/activate 2>/dev/null || true
-python3 main.py region --headless --port 8888 &
-BACKEND_PID=$!
-sleep 2
-
-# Verify backend
-if curl -s http://localhost:8888/healthz | grep -q ok; then
-  echo "  ✅ Backend running"
-else
-  echo "  ❌ Backend failed to start"
-  kill $BACKEND_PID 2>/dev/null
+if curl -s -m 2 http://localhost:8888/healthz >/dev/null; then
+  echo "Port 8888 is already in use; stop that process first." >&2
   exit 1
 fi
 
-# Start frontend
-echo "[2/2] Starting frontend on port 3000..."
-cd "$DIR/DevOps_Agent"
-NEXT_PUBLIC_API_URL=http://localhost:8888 npx next dev --port 3000 &
-FRONTEND_PID=$!
-sleep 3
+python3 main.py region --headless --port 8888 &
+BACKEND=$!
+for _ in $(seq 30); do
+  curl -sf -m 2 http://localhost:8888/healthz >/dev/null && break
+  kill -0 $BACKEND 2>/dev/null || { echo "Backend failed to start" >&2; exit 1; }
+  sleep 0.5
+done
 
-echo ""
-echo "========================================="
-echo "  Backend:  http://localhost:8888"
-echo "  Frontend: http://localhost:3000"
-echo "  Health:   http://localhost:8888/healthz"
-echo "========================================="
-echo "Press Ctrl+C to stop."
+if [ -f .env ]; then
+  SMA_USER_API_KEY="${SMA_USER_API_KEY:-$(sed -n 's/^SMA_USER_API_KEY=//p' .env | tail -1)}"
+  export SMA_USER_API_KEY
+fi
+(cd DevOps_Agent && SMA_API_URL=http://localhost:8888 exec npx next dev --hostname 127.0.0.1 --port 3000) &
 
-trap "kill $BACKEND_PID $FRONTEND_PID 2>/dev/null; echo 'Stopped.'; exit 0" INT TERM
+echo "API:       http://localhost:8888"
+echo "Dashboard: http://localhost:3000"
+echo "Ctrl+C to stop."
 wait

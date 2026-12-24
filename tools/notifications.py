@@ -91,13 +91,15 @@ def build_alert_blocks(severity: str, summary: str, analysis: str,
     if actions and incident_id:
         elements = []
         for action in actions:
-            elements.append({
+            button = {
                 "type": "button",
                 "text": {"type": "plain_text", "text": action["label"]},
                 "action_id": action["action_id"],
                 "value": incident_id,
-                "style": action.get("style"),  # "primary" or "danger"
-            })
+            }
+            if action.get("style"):  # Slack rejects a null style
+                button["style"] = action["style"]
+            elements.append(button)
         blocks.append({"type": "actions", "elements": elements})
 
     return blocks
@@ -117,7 +119,8 @@ def notify_slack(message: str, severity: str = "info", channel: str = "") -> str
 def send_alert_to_slack(severity: str, summary: str, analysis: str,
                         incident_id: str = "", channel: str = "") -> str:
     """Send a rich alert to Slack with pre-analysis and action buttons.
-    Includes Approve, Investigate More, and Dismiss buttons."""
+    Includes Approve, Investigate More, and Dismiss buttons.
+    To let a human approve a pending action, pass its approval id as incident_id."""
     actions = [
         {"label": "✅ Approve Fix", "action_id": "approve_remediation", "style": "primary"},
         {"label": "🔍 Investigate More", "action_id": "investigate_more"},
@@ -132,6 +135,9 @@ def send_alert_to_slack(severity: str, summary: str, analysis: str,
 
 
 @tool
-def send_webhook(url: str, message: str, severity: str = "info") -> str:
-    """Send a notification to a generic webhook URL."""
-    return _send_webhook(url, message, severity)
+def send_webhook(message: str, severity: str = "info") -> str:
+    """Send a notification to the configured webhook."""
+    # The destination is never the model's choice: log text it reads could try to redirect data.
+    from plugins.alerts import webhook_url
+    url = webhook_url()
+    return _send_webhook(url, message, severity) if url else "No webhook configured."

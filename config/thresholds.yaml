@@ -12,6 +12,6 @@ thresholds:
   pod_restart_count:
     warning: 3
     critical: 5
-  load_avg_1m:
-    warning: 4.0
-    critical: 8.0
+  load_per_core:      # 1-minute load average divided by CPU count
+    warning: 1.5
+    critical: 3.0

@@ -10,3 +10,8 @@ audit.log
 .env
 .venv/
 venv/
+*.db-shm
+*.db-wal
+config_overrides.json
+.env.*
+!.env.example

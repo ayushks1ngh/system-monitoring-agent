@@ -24,7 +24,7 @@ def test_threshold_detection():
     """Anomaly detector fires on high CPU."""
     detector = AnomalyDetector(load_thresholds())
     events = detector.check({"cpu_percent": 95.0, "memory_percent": 50.0,
-                             "disk_percent": 50.0, "load_avg_1m": 1.0})
+                             "disk_percent": 50.0, "load_per_core": 0.2})
     assert any(e.category == "cpu" and e.severity == "critical" for e in events), \
         "Should detect critical CPU anomaly at 95%"
     print("✅ test_threshold_detection passed")
@@ -34,7 +34,7 @@ def test_threshold_no_false_positive():
     """Anomaly detector does NOT fire on normal metrics."""
     detector = AnomalyDetector(load_thresholds())
     events = detector.check({"cpu_percent": 30.0, "memory_percent": 40.0,
-                             "disk_percent": 30.0, "load_avg_1m": 1.0})
+                             "disk_percent": 30.0, "load_per_core": 0.2})
     assert len(events) == 0, f"Should not fire on normal metrics, got {events}"
     print("✅ test_threshold_no_false_positive passed")
 
@@ -84,12 +84,22 @@ def test_deduplication():
     """Anomaly detector deduplicates repeated alerts."""
     detector = AnomalyDetector(load_thresholds())
     events1 = detector.check({"cpu_percent": 95.0, "memory_percent": 50.0,
-                              "disk_percent": 50.0, "load_avg_1m": 1.0})
+                              "disk_percent": 50.0, "load_per_core": 0.2})
     events2 = detector.check({"cpu_percent": 95.0, "memory_percent": 50.0,
-                              "disk_percent": 50.0, "load_avg_1m": 1.0})
+                              "disk_percent": 50.0, "load_per_core": 0.2})
     assert len(events1) > 0, "First check should fire"
     assert len(events2) == 0, "Second check should be deduped (within cooldown)"
     print("✅ test_deduplication passed")
+
+
+def test_load_and_cpu_are_independent():
+    """Load is judged per core, and a load alert does not silence a CPU alert."""
+    detector = AnomalyDetector(load_thresholds())
+    base = {"memory_percent": 50.0, "disk_percent": 50.0}
+    events = detector.check({**base, "cpu_percent": 95.0, "load_per_core": 3.5})
+    assert sorted(e.metrics["metric"] for e in events) == ["cpu_percent", "load_per_core"], events
+    assert "3.50 (" in next(e.summary for e in events if e.metrics["metric"] == "load_per_core")
+    print("✅ test_load_and_cpu_are_independent passed")
 
 
 def test_event_serialization():
@@ -131,6 +141,7 @@ def run_all():
         test_safety_blocks_patterns,
         test_secrets_redaction,
         test_deduplication,
+        test_load_and_cpu_are_independent,
         test_event_serialization,
         test_rbac,
     ]

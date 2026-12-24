@@ -1,0 +1,8 @@
+# Optional: let the region plane inspect host containers.
+# The Docker socket gives this container root-equivalent control of the host.
+# Usage: DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
+#        docker compose -f docker-compose.yml -f docker-compose.docker-socket.yml up
+services:
+  region:
+    group_add: ["${DOCKER_GID:?set DOCKER_GID}"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]

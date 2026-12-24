@@ -1,10 +1,10 @@
 """Upstream client — streams events from cluster agent to region plane over HTTP."""
 
 import json
+import os
 import time
 import logging
 import requests
-import threading
 from models import Event
 
 logger = logging.getLogger("sma.upstream")

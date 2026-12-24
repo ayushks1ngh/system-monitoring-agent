@@ -35,51 +35,57 @@ class CrossRegionCorrelator:
         self.window = window_seconds
         self._recent: list[dict] = []
         self._global_incidents: list[GlobalIncident] = []
+        self._seen: set[tuple] = set()
+        self._correlated: set[tuple] = set()
+
+    @staticmethod
+    def _key(inc: dict) -> tuple:
+        return inc.get("region_id"), inc.get("id") or inc.get("summary")
 
     def ingest(self, region_id: str, incidents: list[dict]):
+        """Add region incidents. Regions are polled, so ones already seen are ignored."""
         now = time.time()
         for inc in incidents:
-            inc["region_id"] = region_id
-            inc["ingested_at"] = now
-        self._recent.extend(incidents)
-        self._recent = [r for r in self._recent if now - r.get("ingested_at", 0) < self.window]
+            inc = {**inc, "region_id": region_id}
+            if self._key(inc) not in self._seen:
+                self._seen.add(self._key(inc))
+                self._recent.append({**inc, "ingested_at": now})
+        self._recent = [r for r in self._recent if now - r["ingested_at"] < self.window]
 
     def correlate(self) -> list[GlobalIncident]:
-        if len(self._recent) < 2:
-            return []
-
+        """Group similar uncorrelated incidents from different regions. Returns new global ones."""
         new_globals = []
-        used = set()
-
-        for i, inc in enumerate(self._recent):
-            if i in used:
+        for inc in list(self._recent):
+            if self._key(inc) in self._correlated:
                 continue
-            related = []
-            for j, other in enumerate(self._recent):
-                if j <= i or j in used:
-                    continue
-                if inc.get("region_id") == other.get("region_id"):
-                    continue
-                if (inc.get("severity") == other.get("severity") and
-                        self._similar(inc.get("summary", ""), other.get("summary", ""))):
-                    related.append(other)
-                    used.add(j)
-
-            if related:
-                used.add(i)
-                all_events = [inc] + related
-                regions = list(set(e.get("region_id", "?") for e in all_events))
-                gi = GlobalIncident(
-                    incident_id=f"global-{int(time.time())}-{len(self._global_incidents)}",
-                    summary=f"Cross-region: {inc.get('summary', 'unknown')}",
-                    severity=inc.get("severity", "warning"),
-                    regions_affected=regions,
-                    events=all_events,
-                )
-                new_globals.append(gi)
-                self._global_incidents.append(gi)
-
+            existing = next((g for g in reversed(self._global_incidents)
+                             if time.time() - g.timestamp < self.window and self._related(inc, g.events[0])), None)
+            if existing:
+                existing.events.append(inc)
+                existing.regions_affected = sorted({e["region_id"] for e in existing.events})
+                self._correlated.add(self._key(inc))
+                continue
+            related = [o for o in self._recent
+                       if self._key(o) not in self._correlated
+                       and o["region_id"] != inc["region_id"] and self._related(inc, o)]
+            if not related:
+                continue
+            events = [inc] + related
+            self._correlated.update(self._key(e) for e in events)
+            gi = GlobalIncident(
+                incident_id=f"global-{int(time.time())}-{len(self._global_incidents)}",
+                summary=f"Cross-region: {inc.get('summary', 'unknown')}",
+                severity=inc.get("severity", "warning"),
+                regions_affected=sorted({e["region_id"] for e in events}),
+                events=events,
+            )
+            new_globals.append(gi)
+            self._global_incidents.append(gi)
         return new_globals
+
+    def _related(self, a: dict, b: dict) -> bool:
+        return a.get("severity") == b.get("severity") and \
+            self._similar(a.get("summary", ""), b.get("summary", ""))
 
     def get_recent(self, limit: int = 20) -> list[GlobalIncident]:
         return self._global_incidents[-limit:]

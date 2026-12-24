@@ -1,26 +1,26 @@
 image:
-  repository: sma/global-plane
-  tag: latest
+  repository: ghcr.io/ayushks1ngh/sma
+  tag: "" # defaults to appVersion
   pullPolicy: IfNotPresent
 
-replicaCount: 2
 globalId: "global"
 
 service:
   port: 9090
 
-# Map of region_id → region plane URL
+auth:
+  existingSecret: sma-auth # needs key: user-api-key (the same key the regions use)
+
+# Optional secret whose keys become env vars (model credentials)
+extraEnvFromSecret: ""
+
+# Map of region id to region plane URL
 regions: {}
-  # us-east-1: "http://sma-region-us-east-1:8080"
-  # eu-west-1: "http://sma-region-eu-west-1:8080"
+  # us-east-1: "https://sma-us-east-1.example.com"
 
 resources:
-  limits:
-    memory: 4Gi
-    cpu: "2"
-  requests:
-    memory: 1Gi
-    cpu: 500m
+  limits: { memory: 1Gi, cpu: "1" }
+  requests: { memory: 256Mi, cpu: 100m }
 
 env:
-  AWS_REGION: "us-east-1"
+  AWS_REGION: "ap-south-1"

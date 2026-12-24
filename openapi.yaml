@@ -79,8 +79,6 @@ paths:
       responses:
         "200":
           description: Ready
-        "503":
-          description: Not ready
 
   /api/v1/health:
     get:
@@ -173,6 +171,27 @@ paths:
       responses:
         "200":
           description: OK
+
+  /api/v1/approvals:
+    get:
+      summary: List actions waiting for human approval (region plane only)
+      responses:
+        "200":
+          description: Pending approvals
+
+  /api/v1/approvals/{id}/{decision}:
+    post:
+      summary: Approve (and run) or reject a pending action (region plane only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: decision, in: path, required: true, schema: { type: string, enum: [approve, reject] } }
+      responses:
+        "200":
+          description: Decision recorded
+        "403":
+          description: SMA_USER_API_KEY is not configured
+        "409":
+          description: Unknown, used or expired approval, or the action failed
 
   /api/v1/config:
     get:

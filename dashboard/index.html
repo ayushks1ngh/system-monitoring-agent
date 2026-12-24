@@ -77,11 +77,28 @@
 <script>
 const API = window.location.origin;
 let pollInterval;
+let apiKey = sessionStorage.getItem('sma_api_key') || '';
+let asked = false;
+
+// Incident text and agent replies can contain log content, so never insert them as HTML.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+async function apiFetch(path, init = {}) {
+  const send = () => fetch(API + path, {...init, headers: {'Content-Type': 'application/json', ...(apiKey && {'X-API-Key': apiKey})}});
+  let r = await send();
+  if (r.status === 401 && !asked) {
+    asked = true;
+    apiKey = prompt('API key (SMA_USER_API_KEY):') || '';
+    sessionStorage.setItem('sma_api_key', apiKey);
+    r = await send();
+  }
+  return r;
+}
 
 async function fetchJSON(path) {
   try {
-    const r = await fetch(API + path);
-    return await r.json();
+    const r = await apiFetch(path);
+    return r.ok ? await r.json() : null;
   } catch(e) { return null; }
 }
 
@@ -111,7 +128,7 @@ async function refresh() {
     cl.innerHTML = '<span style="color:#8b949e">No clusters connected</span>';
   } else {
     cl.innerHTML = Object.entries(clusters).map(([id, c]) =>
-      `<span class="cluster-badge ${c.status}">${id}: ${c.status}</span>`
+      `<span class="cluster-badge ${esc(c.status)}">${esc(id)}: ${esc(c.status)}</span>`
     ).join('');
   }
 
@@ -123,7 +140,7 @@ async function refresh() {
     incDiv.innerHTML = '<span style="color:#8b949e">No active incidents</span>';
   } else {
     incDiv.innerHTML = incidents.map(i =>
-      `<div class="incident"><span class="severity ${i.severity}">${i.severity}</span>${i.summary}</div>`
+      `<div class="incident"><span class="severity ${esc(i.severity)}">${esc(i.severity)}</span>${esc(i.summary)}</div>`
     ).join('');
   }
 }
@@ -135,23 +152,22 @@ async function sendChat() {
   input.value = '';
 
   const msgs = document.getElementById('chat-messages');
-  msgs.innerHTML += `<div class="chat-msg user">${msg}</div>`;
+  msgs.innerHTML += `<div class="chat-msg user">${esc(msg)}</div>`;
   msgs.scrollTop = msgs.scrollHeight;
 
   msgs.innerHTML += `<div class="chat-msg agent" id="thinking">Thinking...</div>`;
 
   try {
-    const r = await fetch(API + '/api/v1/chat', {
+    const r = await apiFetch('/api/v1/chat', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({query: msg}),
     });
     const data = await r.json();
     document.getElementById('thinking')?.remove();
-    msgs.innerHTML += `<div class="chat-msg agent">${(data.response || data.error || 'No response').replace(/\n/g, '<br>')}</div>`;
+    msgs.innerHTML += `<div class="chat-msg agent">${esc(data.response || data.error || 'No response').replace(/\n/g, '<br>')}</div>`;
   } catch(e) {
     document.getElementById('thinking')?.remove();
-    msgs.innerHTML += `<div class="chat-msg agent" style="color:#f85149">Error: ${e.message}</div>`;
+    msgs.innerHTML += `<div class="chat-msg agent" style="color:#f85149">Error: ${esc(e.message)}</div>`;
   }
   msgs.scrollTop = msgs.scrollHeight;
 }

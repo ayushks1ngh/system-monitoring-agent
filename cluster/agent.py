@@ -1,15 +1,19 @@
 """Cluster Agent — lightweight edge process that collects, detects, and streams events."""
 
 import os
+import socket
 import time
 import logging
-import threading
 
-from config_loader import load_thresholds, load_approved_actions
+from config_loader import data_path, load_thresholds, load_approved_actions
 from detector import AnomalyDetector
+from cluster.collectors import WorkloadCollectors
 from cluster.event_queue import LocalEventQueue
 from cluster.upstream import UpstreamClient
-from models import Event
+from models import AuditEntry, Event
+from plugins.audit import log_action
+from plugins.cleanup import clear_old_tmp_files
+from plugins.safety import check_safety
 
 logger = logging.getLogger("sma.cluster")
 
@@ -21,7 +25,8 @@ class ClusterAgent:
         self.cluster_id = cluster_id
         self.poll_interval = poll_interval
         self.detector = AnomalyDetector(load_thresholds())
-        self.queue = LocalEventQueue(db_path=f"events_{cluster_id}.db")
+        self.workloads = WorkloadCollectors()
+        self.queue = LocalEventQueue(db_path=data_path(f"events_{cluster_id}.db"))
         self.upstream = UpstreamClient(region_url, cluster_id) if region_url else None
         self.approved_actions = load_approved_actions().get("auto_approved", [])
         self._running = False
@@ -36,28 +41,21 @@ class ClusterAgent:
             "cpu_percent": psutil.cpu_percent(interval=1),
             "memory_percent": mem.percent,
             "disk_percent": disk.percent,
-            "load_avg_1m": load[0],
+            "load_per_core": load[0] / (os.cpu_count() or 1),
         }
 
     def auto_remediate(self, event: Event) -> str | None:
         """Execute pre-approved local remediation. Returns result or None."""
         if event.category == "disk" and event.severity in ("critical", "warning"):
             if "clear_tmp_files" in self.approved_actions:
-                try:
-                    freed = 0
-                    cutoff = time.time() - 86400
-                    for root, _, files in os.walk("/tmp"):
-                        for f in files:
-                            path = os.path.join(root, f)
-                            try:
-                                if os.path.getmtime(path) < cutoff:
-                                    freed += os.path.getsize(path)
-                                    os.remove(path)
-                            except OSError:
-                                continue
-                    return f"Cleared {round(freed / (1024**2), 1)}MB from /tmp"
-                except Exception as e:
-                    return f"Auto-remediation failed: {e}"
+                action, reason = check_safety("clear_tmp_files", {})
+                if action != "proceed":
+                    logger.info(reason)
+                    return None
+                result = f"Cleared {clear_old_tmp_files()}MB of old temp files"
+                log_action(AuditEntry(action="clear_tmp_files", target=self.cluster_id,
+                                      initiated_by="agent:cluster", result="success", details=result))
+                return result
         return None
 
     def flush_to_region(self):
@@ -90,13 +88,14 @@ class ClusterAgent:
         self._running = True
         logger.info(f"Cluster agent '{self.cluster_id}' starting (poll={self.poll_interval}s)")
 
-        heartbeat_counter = 0
+        heartbeat_counter = 5  # heartbeat on the first cycle, then every 6th
 
         while self._running:
             try:
                 # Collect + detect
                 metrics = self.collect_metrics()
                 events = self.detector.check(metrics)
+                events += self.workloads.collect(self.detector.thresholds)
 
                 for event in events:
                     event.source.cluster = self.cluster_id
@@ -134,9 +133,9 @@ class ClusterAgent:
         self._running = False
 
 
-def run_cluster_agent(cluster_id: str = "", region_url: str = "", poll_interval: int = 10):
+def run_cluster_agent(cluster_id: str = "", region_url: str = "", poll_interval: int = 0):
     """Entry point for running a cluster agent."""
-    cid = cluster_id or os.environ.get("CLUSTER_ID", f"cluster-{os.getpid()}")
+    cid = cluster_id or os.environ.get("CLUSTER_ID") or f"cluster-{socket.gethostname()}"
     url = region_url or os.environ.get("REGION_URL", "")
     interval = poll_interval or int(os.environ.get("POLL_INTERVAL", "10"))
 
