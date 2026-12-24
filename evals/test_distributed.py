@@ -40,7 +40,7 @@ def spawn(name, *args, **env):
     # No model credentials: the planes must work without an LLM.
     base = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "OPENAI_", "ANTHROPIC_"))}
     base.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE="/nonexistent",
-                AWS_SHARED_CREDENTIALS_FILE="/nonexistent", SMA_BIND_HOST="127.0.0.1",
+                AWS_SHARED_CREDENTIALS_FILE="/nonexistent", SMA_BIND_HOST="127.0.0.1", PYTHONUNBUFFERED="1",  # tests read the logs
                 SMA_DATA_DIR=os.path.join(TMP, name), **env)
     log = open(os.path.join(TMP, name + ".log"), "a")
     p = subprocess.Popen([sys.executable, "main.py", *args], cwd=ROOT, env=base, stdout=log, stderr=log)
