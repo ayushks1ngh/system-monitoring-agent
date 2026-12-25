@@ -1,10 +1,10 @@
 import { ApprovalsCard } from "@/components/approvals-card";
+import { Page } from "@/components/page";
 
 export default function ApprovalsPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Approvals</h1>
+    <Page title="Approvals" description="Changes the assistant has asked to make. Nothing runs until you approve it.">
       <ApprovalsCard />
-    </div>
+    </Page>
   );
 }

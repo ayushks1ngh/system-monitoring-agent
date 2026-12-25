@@ -51,11 +51,13 @@ components:
     HealthResponse:
       type: object
       properties:
-        region_status: { type: string }
+        region_status: { type: string, enum: [healthy, degraded, critical] }
         clusters_total: { type: integer }
         clusters_healthy: { type: integer }
         clusters: { type: object }
         active_incidents: { type: integer }
+        critical_incidents: { type: integer }
+        ai_enabled: { type: boolean, description: Whether chat and AI triage are available }
 
 paths:
   /healthz:
@@ -111,6 +113,17 @@ paths:
       responses:
         "200":
           description: Incident list
+
+  /api/v1/incidents/{id}/close:
+    post:
+      summary: Close an incident (region plane). An ongoing problem opens a new one
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Closed
+        "404":
+          description: Not open
 
   /api/v1/events:
     post:

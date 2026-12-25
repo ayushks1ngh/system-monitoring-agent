@@ -5,7 +5,7 @@
 
 An AI agent that detects infrastructure problems, investigates the cause, and proposes fixes that a human approves. It monitors hosts, Docker containers and Kubernetes clusters, and is built on the [Strands Agents SDK](https://strandsagents.com/).
 
-![Dashboard showing node metrics, cluster health and active incidents](docs/images/dashboard.png)
+![Overview page showing one critical incident, a pending approval and two healthy clusters](docs/images/dashboard.png)
 
 ## Features
 
@@ -13,6 +13,7 @@ An AI agent that detects infrastructure problems, investigates the cause, and pr
 - **AI investigation:** new incidents are triaged automatically, and you can ask questions in chat. The agent can query logs, Kubernetes, Docker, Prometheus, CloudWatch and X-Ray.
 - **Controlled remediation:** scaling, rollbacks and resource limit changes wait for human approval. Destructive operations are blocked.
 - **Multi-cluster:** cluster agents report to a region plane, and a global plane combines regions.
+- **Dashboard:** open incidents with their full event history, approvals, chat and a searchable audit log, on desktop or phone.
 - **Alerts:** Slack or any webhook, with or without an AI model.
 - **Works without a model:** only chat and AI investigation need model credentials.
 
@@ -137,7 +138,7 @@ Secrets and connections are environment variables, listed in [`.env.example`](.e
 | Scale, roll back, change resource limits | Needs human approval |
 | Delete namespaces or volumes, change network policies, run arbitrary commands | Always blocked |
 
-- Approve requests in the dashboard, with `/approve ID` on the command line, or with Slack buttons. The agent cannot approve its own requests.
+- Approve requests in the dashboard, which asks for confirmation, with `/approve ID` on the command line, or with Slack buttons. The agent cannot approve its own requests.
 - Slack buttons need `SLACK_SIGNING_SECRET`, with Slack interactivity pointed at `/slack/actions` on the region plane.
 - Actions are recorded in an audit log, and known secret formats are redacted from agent output.
 - Without API keys, the servers listen only on `127.0.0.1`.

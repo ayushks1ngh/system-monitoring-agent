@@ -1,18 +1,10 @@
-import { HealthCard } from "@/components/health-card";
-import { MetricsCard } from "@/components/metrics-card";
-import { ClustersCard } from "@/components/clusters-card";
-import { IncidentsCard } from "@/components/incidents-card";
+import { Overview } from "@/components/overview";
+import { Page } from "@/components/page";
 
-export default function DashboardPage() {
+export default function OverviewPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Dashboard</h1>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <MetricsCard />
-        <HealthCard />
-        <ClustersCard />
-        <IncidentsCard />
-      </div>
-    </div>
+    <Page title="Overview" description="The current state of everything being monitored.">
+      <Overview />
+    </Page>
   );
 }

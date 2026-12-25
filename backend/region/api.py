@@ -6,12 +6,13 @@ import logging
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, unquote, urlparse
 
-from models import Event
+from models import AuditEntry, Event
 from region.aggregator import EventAggregator
 from config_loader import data_path, flatten_thresholds, load_thresholds, load_approved_actions
 from plugins import approvals, auth, safety
+from plugins.audit import log_action
 from plugins.auth import check_cluster_auth, check_user_auth, send_cors_headers
 
 logger = logging.getLogger("sma.region.api")
@@ -121,6 +122,8 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
             self._handle_chat(body)
         elif path.startswith("/api/v1/approvals/"):
             self._handle_approval(path)
+        elif path.startswith("/api/v1/incidents/") and path.endswith("/close"):
+            self._handle_close_incident(unquote(path.split("/")[4]))
         else:
             self._respond(404, {"error": "Not found"})
 
@@ -217,13 +220,32 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
         clusters = self.aggregator.get_cluster_health()
         total = len(clusters)
         healthy = sum(1 for c in clusters.values() if c["status"] == "healthy")
+        severities = [i.severity for i in self._open_incidents()]
+        critical = severities.count("critical")
         self._respond(200, {
-            "region_status": "healthy" if healthy == total else "degraded",
+            "region_status": "critical" if critical else "degraded" if severities or healthy < total else "healthy",
             "clusters_total": total,
             "clusters_healthy": healthy,
             "clusters": clusters,
-            "active_incidents": len(self.incidents),
+            "active_incidents": len(severities),
+            "critical_incidents": critical,
+            "ai_enabled": self.chat_agent is not None,
         })
+
+    def _open_incidents(self) -> list:
+        return [i for i in list(self.incidents) if not i.closed_by]
+
+    def _handle_close_incident(self, incident_id: str):
+        """POST /api/v1/incidents/{id}/close. An ongoing problem opens a new incident."""
+        incident = next((i for i in self._open_incidents() if i.incident_id == incident_id), None)
+        if incident is None:
+            self._respond(404, {"error": "This incident is no longer open."})
+            return
+        user = auth.get_username(self.headers)
+        incident.closed_by = user
+        log_action(AuditEntry(action="close_incident", target=incident.primary.summary, initiated_by=f"user:{user}",
+                              result="success", incident_id=incident_id))
+        self._respond(200, {"ok": True, "result": "Incident closed."})
 
     def _handle_clusters(self):
         self._respond(200, {"clusters": self.aggregator.get_cluster_health()})
@@ -232,13 +254,16 @@ class RegionAPIHandler(BaseHTTPRequestHandler):
         user = (params or {}).get("user", [None])[0]
         incidents_data = [
             {"id": i.incident_id, "summary": i.primary.summary, "severity": i.severity,
-             "timestamp": i.primary.timestamp, "analysis": i.analysis,
+             "timestamp": i.primary.timestamp, "last_seen": i.last_seen, "analysis": i.analysis,
+             "events": [{"severity": e.severity, "summary": e.summary, "timestamp": e.timestamp,
+                         "cluster": e.source.cluster, "node": e.source.node, "pod": e.source.pod}
+                        for e in ([i.primary] + i.related)[:50]],
              "clusters": sorted({e.source.cluster for e in [i.primary] + i.related}),
              "related_count": len(i.related),
              "service": i.primary.source.service,
              "namespace": i.primary.source.pod.rpartition("/")[0],
              "probable_root": i.probable_root.summary if i.probable_root else ""}
-            for i in self.incidents[-50:]
+            for i in self._open_incidents()[-50:]
         ]
         # Filter by team scope if user provided
         if user:

@@ -140,7 +140,8 @@ class RegionPlane:
         while self._running:
             try:
                 for incident in self.correlator.expire(self.incidents):
-                    resolve_incident(incident.incident_id, "Closed automatically: no events for 1 hour")
+                    resolve_incident(incident.incident_id, f"Closed by {incident.closed_by}" if incident.closed_by
+                                     else "Closed automatically: no events for 1 hour")
                 events = self.aggregator.drain()
                 for incident in self.correlator.absorb(events, self.incidents):
                     self._record(incident)

@@ -1,10 +1,10 @@
-import { IncidentsCard } from "@/components/incidents-card";
+import { IncidentList } from "@/components/incident-list";
+import { Page } from "@/components/page";
 
 export default function IncidentsPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Incidents</h1>
-      <IncidentsCard />
-    </div>
+    <Page title="Incidents" description="Open problems, most severe first. They close by themselves after an hour of quiet.">
+      <IncidentList />
+    </Page>
   );
 }

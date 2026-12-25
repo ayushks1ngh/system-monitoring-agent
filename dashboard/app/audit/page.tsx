@@ -1,10 +1,10 @@
 import { AuditTable } from "@/components/audit-table";
+import { Page } from "@/components/page";
 
 export default function AuditPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Audit Log</h1>
+    <Page title="Audit log" description="The latest 500 requests, decisions and actions, newest first.">
       <AuditTable />
-    </div>
+    </Page>
   );
 }

@@ -110,6 +110,23 @@ def test_end_to_end():
     send(u2, "z", "evt-3")
     wait_for(lambda: len(sent(u2)) == 1, what="second region incident")
 
+    # Status reflects open incidents, not only cluster connections
+    health = requests.get(u2 + "/api/v1/health", headers=USER, timeout=5).json()
+    assert (health["region_status"], health["critical_incidents"]) == ("critical", 1), health
+    assert health["ai_enabled"] is False
+
+    # A person can close an incident once; it stays closed, is audited, and the problem can open a new one
+    assert sent(u2)[0]["events"][0]["cluster"] == "z"
+    close = u2 + "/api/v1/incidents/evt-3/close"
+    assert requests.post(close, json={}, timeout=5).status_code == 401
+    assert requests.post(close, headers={**USER, "X-User": "ana"}, json={}, timeout=5).ok
+    assert sent(u2) == [] and requests.post(close, headers=USER, json={}, timeout=5).status_code == 404
+    assert requests.get(u2 + "/api/v1/health", headers=USER, timeout=5).json()["critical_incidents"] == 0
+    audit = requests.get(u2 + "/api/v1/audit", headers=USER, timeout=5).json()["entries"]
+    assert any(e["action"] == "close_incident" and e["initiated_by"] == "user:ana" for e in audit)
+    send(u2, "z", "evt-4")
+    wait_for(lambda: [i["id"] for i in sent(u2)] == ["evt-4"], what="a repeat opens a new incident")
+
     # Global plane: endpoints work, and polling does not duplicate the cross-region incident
     for path in ("health", "regions", "incidents", "config"):
         r = requests.get(f"{ug}/api/v1/{path}", headers=USER, timeout=5)

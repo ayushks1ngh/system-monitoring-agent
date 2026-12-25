@@ -8,18 +8,18 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "System Monitoring Agent",
-  description: "AI-native infrastructure monitoring dashboard",
+  title: "System Monitoring",
+  description: "Infrastructure monitoring dashboard",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
+      <body className="antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-          <div className="flex h-screen overflow-hidden">
+          <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
             <AppSidebar />
-            <main className="flex-1 overflow-y-auto">{children}</main>
+            <main tabIndex={0} className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">{children}</main>
           </div>
         </ThemeProvider>
       </body>

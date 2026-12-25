@@ -18,6 +18,7 @@ class CorrelatedIncident:
     alerted: bool = False
     analysis: str = ""
     last_seen: float = field(default_factory=time.time)
+    closed_by: str = ""  # set by the API; the event loop then removes the incident
 
     @property
     def severity(self) -> str:
@@ -67,6 +68,8 @@ class CorrelationEngine:
             target = None
             repeat = False
             for inc in reversed(incidents):
+                if inc.closed_by:
+                    continue
                 members = [inc.primary] + inc.related
                 if any(self._is_repeat(event, m) for m in members):
                     if event.severity == "critical" and inc.severity != "critical":
@@ -92,13 +95,13 @@ class CorrelationEngine:
 
     @staticmethod
     def expire(incidents: list[CorrelatedIncident], quiet_seconds: int = 3600) -> list[CorrelatedIncident]:
-        """Remove and return incidents with no events for a while.
+        """Remove and return incidents that a person closed or that had no events for a while.
 
         Agents re-send an ongoing anomaly every 5 minutes, so an hour of silence means it is over.
         """
         cutoff = time.time() - quiet_seconds
-        old = [i for i in incidents if i.last_seen < cutoff]
-        incidents[:] = [i for i in incidents if i.last_seen >= cutoff]
+        old = [i for i in incidents if i.closed_by or i.last_seen < cutoff]
+        incidents[:] = [i for i in incidents if not any(i is o for o in old)]
         return old
 
     @staticmethod

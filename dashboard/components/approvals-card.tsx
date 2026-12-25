@@ -1,57 +1,72 @@
 "use client";
 
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, type Approval } from "@/lib/api";
+import { ago, humanize } from "@/lib/format";
 import { usePoll } from "@/hooks/use-poll";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { LoadError } from "@/components/page";
 
 export function ApprovalsCard() {
   const { data, error, refresh } = usePoll(api.approvals, 5000);
+  const [confirming, setConfirming] = useState("");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
 
-  async function decide(id: string, verb: "approve" | "reject") {
-    setBusy(id);
+  async function decide(a: Approval, verb: "approve" | "reject") {
+    setBusy(a.id);
     try {
-      const res = await api.decide(id, verb);
+      const res = await api.decide(a.id, verb);
       setMessage(res.result || res.error || "Done");
-    } catch (e: unknown) {
-      setMessage(e instanceof Error ? e.message : "Request failed");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Request failed. Try again.");
     }
     setBusy("");
-    refresh();
+    setConfirming("");
+    await refresh();
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">Pending approvals</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        {message && <p role="status">{message}</p>}
-        {error && <p className="text-destructive">{error}</p>}
-        {!error && !data && <p className="text-muted-foreground">Loading...</p>}
-        {data?.approvals.length === 0 && <p className="text-muted-foreground">Nothing is waiting for approval</p>}
-        {data?.approvals.map((a) => (
-          <div key={a.id} className="flex items-center justify-between gap-4 rounded-md border p-3">
-            <div>
-              <div className="font-mono">{a.action}</div>
-              <div className="text-muted-foreground">
-                {a.target} · {a.details}
-              </div>
+    <div className="space-y-3 text-sm">
+      <p role="status" className="rounded-lg border bg-card p-3 break-words empty:hidden">{message}</p>
+      <LoadError error={error} retry={refresh} />
+      {!error && !data && <p className="text-muted-foreground">Loading approvals…</p>}
+      {data?.approvals.length === 0 && (
+        <p className="rounded-lg border bg-card p-4 text-muted-foreground">
+          Nothing is waiting for approval. When the assistant wants to scale, roll back or change limits, the request appears here.
+        </p>
+      )}
+      {data?.approvals.map((a) => (
+        <section key={a.id} aria-label={`${humanize(a.action)} ${a.target}`} className="space-y-3 rounded-xl border bg-card p-4">
+          <div>
+            <h2 className="font-medium">{humanize(a.action)}</h2>
+            <p className="break-words">
+              <span className="font-mono">{a.target}</span> {a.details}
+            </p>
+            <p className="text-xs text-muted-foreground">Requested {ago(a.created_at)}. Expires 1 hour after the request.</p>
+          </div>
+          {confirming === a.id ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">This changes {a.target} immediately.</span>
+              <Button autoFocus disabled={busy === a.id} onClick={() => decide(a, "approve")}>
+                {busy === a.id ? "Running…" : `Yes, ${humanize(a.action).toLowerCase()}`}
+              </Button>
+              <Button variant="outline" disabled={busy === a.id} onClick={() => setConfirming("")}>
+                Cancel
+              </Button>
             </div>
+          ) : (
             <div className="flex gap-2">
-              <Button size="sm" disabled={busy === a.id} onClick={() => decide(a.id, "approve")}>
+              <Button disabled={busy === a.id} onClick={() => setConfirming(a.id)}>
                 Approve
               </Button>
-              <Button size="sm" variant="outline" disabled={busy === a.id} onClick={() => decide(a.id, "reject")}>
+              <Button variant="outline" disabled={busy === a.id} onClick={() => decide(a, "reject")}>
                 Reject
               </Button>
             </div>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
+          )}
+        </section>
+      ))}
+    </div>
   );
 }

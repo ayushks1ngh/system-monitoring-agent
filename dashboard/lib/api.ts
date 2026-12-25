@@ -19,10 +19,20 @@ export type ClusterInfo = {
 export type HealthData = {
   region_status?: string;
   global_status?: string;
-  clusters_total: number;
-  clusters_healthy: number;
-  clusters: Record<string, ClusterInfo>;
-  active_incidents: number;
+  clusters_total?: number;
+  clusters_healthy?: number;
+  active_incidents?: number;
+  critical_incidents?: number;
+  ai_enabled?: boolean;
+};
+
+export type IncidentEvent = {
+  severity: string;
+  summary: string;
+  timestamp: number;
+  cluster: string;
+  node: string;
+  pod: string;
 };
 
 export type Incident = {
@@ -34,6 +44,11 @@ export type Incident = {
   analysis?: string;
   service?: string;
   namespace?: string;
+  timestamp?: number;
+  last_seen?: number;
+  clusters?: string[];
+  regions?: string[];
+  events?: IncidentEvent[];
 };
 
 export type SystemMetrics = {
@@ -72,6 +87,8 @@ export const api = {
   audit: (limit = 50) => fetchAPI<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
   config: () => fetchAPI<ConfigData>("/api/v1/config"),
   approvals: () => fetchAPI<{ approvals: Approval[] }>("/api/v1/approvals"),
+  closeIncident: (id: string) =>
+    fetchAPI<{ result?: string }>(`/api/v1/incidents/${encodeURIComponent(id)}/close`, { method: "POST", body: "{}" }),
   decide: (id: string, verb: "approve" | "reject") =>
     fetchAPI<{ result?: string; error?: string }>(`/api/v1/approvals/${encodeURIComponent(id)}/${verb}`, {
       method: "POST",

@@ -1,10 +1,10 @@
 import { ConfigView } from "@/components/config-view";
+import { Page } from "@/components/page";
 
 export default function ConfigPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Configuration</h1>
+    <Page title="Configuration" description="Settings this region is using now. Change them in backend/config or from the global plane.">
       <ConfigView />
-    </div>
+    </Page>
   );
 }

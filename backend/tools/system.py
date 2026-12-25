@@ -34,7 +34,7 @@ def get_system_metrics() -> dict:
             "bytes_sent_mb": round(net.bytes_sent / (1024**2), 2),
             "bytes_recv_mb": round(net.bytes_recv / (1024**2), 2),
         },
-        "load_avg": {"1m": load[0], "5m": load[1], "15m": load[2]},
+        "load_avg": dict(zip(("1m", "5m", "15m"), (round(v, 2) for v in load))),
     }
 
 

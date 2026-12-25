@@ -1,75 +1,123 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { usePoll } from "@/hooks/use-poll";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
+import { Markdown } from "@/components/markdown";
 
-type Message = { role: "user" | "agent"; text: string };
+type Message = { role: "user" | "agent" | "error"; text: string };
+
+const EXAMPLES = ["What needs attention right now?", "Which pods are restarting, and why?", "Search the logs for errors in the last hour"];
 
 export function ChatCard() {
+  // A link can fill in a question but never sends it: the person decides.
+  const [input, setInput] = useState(useSearchParams().get("ask") ?? "");
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const { data: health } = usePoll(api.health);
+  const end = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight);
-  }, [messages]);
+    if (messages.length) end.current?.scrollIntoView({ block: "nearest" });
+  }, [messages, loading]);
 
-  async function send() {
-    const q = input.trim();
-    if (!q || loading) return;
+  async function send(text: string) {
+    const query = text.trim();
+    if (!query || loading) return;
     setInput("");
-    setMessages((m) => [...m, { role: "user", text: q }]);
+    setMessages((m) => [...m, { role: "user", text: query }]);
     setLoading(true);
+    let reply: Message;
     try {
-      const data = await api.chat(q);
-      setMessages((m) => [...m, { role: "agent", text: data.response || data.error || "No response" }]);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Unknown error";
-      setMessages((m) => [...m, { role: "agent", text: `Error: ${msg}` }]);
+      const data = await api.chat(query);
+      reply = { role: "agent", text: data.response || "The assistant returned an empty reply. Try rephrasing the question." };
+    } catch (e) {
+      reply = { role: "error", text: e instanceof Error ? e.message : "The request failed. Try again." };
+      setInput(query);
     }
+    setMessages((m) => [...m, reply]);
     setLoading(false);
+    field.current?.focus();
   }
 
   return (
-    <Card className="col-span-full">
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">Chat</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <ScrollArea className="h-[300px] rounded-md border p-3" ref={scrollRef}>
-          {messages.length === 0 && (
-            <p className="text-sm text-muted-foreground">Ask about your infrastructure...</p>
-          )}
-          {messages.map((m, i) => (
-            <div
-              key={i}
-              className={`mb-2 rounded-md p-2 text-sm ${
-                m.role === "user" ? "bg-primary/10 text-right" : "bg-muted"
-              }`}
-            >
-              <span className="whitespace-pre-wrap">{m.text}</span>
-            </div>
-          ))}
-          {loading && <div className="text-sm text-muted-foreground animate-pulse">Thinking...</div>}
-        </ScrollArea>
-        <div className="flex gap-2">
-          <Input
+    <div className="space-y-4">
+      {health?.ai_enabled === false && (
+        <p role="status" className="rounded-lg border border-warning/50 p-3 text-sm">
+          The assistant is off because no AI model is connected. Set <code className="font-mono">MODEL_PROVIDER</code>,{" "}
+          <code className="font-mono">MODEL_ID</code> and the provider&apos;s credentials on the region plane, then restart it.
+          Monitoring and alerts keep working.
+        </p>
+      )}
+      <div
+        role="log"
+        aria-label="Conversation"
+        tabIndex={0}
+        className="h-[55dvh] min-h-48 space-y-3 overflow-y-auto rounded-xl border bg-card p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {messages.length === 0 && !loading && (
+          <div className="space-y-3 text-sm">
+            <p className="text-muted-foreground">Ask about your infrastructure, for example:</p>
+            <ul className="space-y-2">
+              {EXAMPLES.map((q) => (
+                <li key={q}>
+                  <Button variant="outline" className="h-auto py-1.5 text-left whitespace-normal" onClick={() => { setInput(q); field.current?.focus(); }}>
+                    {q}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {messages.map((m, i) => (
+          <div
+            key={i}
+            className={cn(
+              "w-fit max-w-[90%] rounded-lg px-3 py-2 text-sm break-words",
+              m.role === "user" && "ml-auto bg-primary whitespace-pre-wrap text-primary-foreground",
+              m.role === "agent" && "bg-muted",
+              m.role === "error" && "border border-destructive/50"
+            )}
+          >
+            <span className="sr-only">{m.role === "user" ? "You: " : "Assistant: "}</span>
+            {m.role === "agent" ? <Markdown>{m.text}</Markdown> : m.role === "error" ? `Not answered: ${m.text}` : m.text}
+          </div>
+        ))}
+        {loading && <p className="text-sm text-muted-foreground">Investigating… this can take a minute.</p>}
+        <div ref={end} />
+      </div>
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(input);
+        }}
+      >
+        <label className="flex-1 space-y-1 text-sm">
+          <span>Your question</span>
+          <Textarea
+            ref={field}
+            rows={2}
+            className="max-h-40 min-h-0"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
-            placeholder="What's the health across all regions?"
-            disabled={loading}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send(input);
+              }
+            }}
           />
-          <Button onClick={send} disabled={loading}>
-            Send
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+        </label>
+        <Button type="submit" disabled={loading || !input.trim()}>
+          Send
+        </Button>
+      </form>
+    </div>
   );
 }

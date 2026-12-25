@@ -1,47 +1,77 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { humanize } from "@/lib/format";
 import { usePoll } from "@/hooks/use-poll";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { LoadError } from "@/components/page";
+
+const NAMES: Record<string, string> = {
+  cpu_percent: "CPU",
+  memory_percent: "Memory",
+  disk_percent: "Disk",
+  load_per_core: "Load per CPU core",
+  pod_restart_count: "Pod restarts in an hour",
+};
 
 export function ConfigView() {
-  const { data: config, error } = usePoll(api.config, 0);
+  const { data, error, refresh } = usePoll(api.config, 0);
+  const thresholds = data?.thresholds ?? {};
+  const metrics = [...new Set(Object.keys(thresholds).map((k) => k.slice(0, k.lastIndexOf("."))))];
+  const level = (metric: string, name: string) => {
+    const v = thresholds[`${metric}.${name}`];
+    return v === undefined ? "–" : metric.endsWith("_percent") ? `${v}%` : v;
+  };
 
-  if (error) return <Card><CardContent className="pt-6 text-destructive">{error}</CardContent></Card>;
-
-  if (!config) return <Card><CardContent className="pt-6 text-muted-foreground">Loading config...</CardContent></Card>;
-
-  const thresholdEntries = Object.entries(config.thresholds);
-
+  if (!data) return error ? <LoadError error={error} retry={refresh} /> : <p className="text-sm text-muted-foreground">Loading configuration…</p>;
   return (
-    <div className="space-y-4">
+    <div className="grid items-start gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center justify-between text-base">
-            Thresholds
-            <Badge variant="outline">v{config.version}</Badge>
+        <CardHeader>
+          <CardTitle>
+            <h2>Alert thresholds</h2>
           </CardTitle>
+          <p className="text-sm text-muted-foreground">An incident opens when a value reaches a level. Version {data.version}.</p>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {thresholdEntries.map(([key, val]) => (
-            <div key={key} className="flex justify-between text-sm">
-              <span className="font-mono text-muted-foreground">{key}</span>
-              <span>{val}</span>
-            </div>
-          ))}
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Metric</TableHead>
+                <TableHead className="text-right">Warning</TableHead>
+                <TableHead className="text-right">Critical</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {metrics.map((m) => (
+                <TableRow key={m}>
+                  <TableCell className="whitespace-normal">{NAMES[m] ?? humanize(m)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{level(m, "warning")}</TableCell>
+                  <TableCell className="text-right tabular-nums">{level(m, "critical")}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </CardContent>
       </Card>
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Approved Actions</CardTitle>
+        <CardHeader>
+          <CardTitle>
+            <h2>Automatic actions</h2>
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">These run without asking. Every other change waits for approval.</p>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-wrap gap-2">
-            {config.approved_actions.map((a) => (
-              <Badge key={a} variant="secondary">{a}</Badge>
-            ))}
-          </div>
+          {data.approved_actions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None. Every change waits for approval.</p>
+          ) : (
+            <ul className="list-disc space-y-1 pl-5 text-sm">
+              {data.approved_actions.map((a) => (
+                <li key={a}>{humanize(a)}</li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
     </div>

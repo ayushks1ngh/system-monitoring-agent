@@ -1,10 +1,13 @@
+import { Suspense } from "react";
 import { ChatCard } from "@/components/chat-card";
+import { Page } from "@/components/page";
 
 export default function ChatPage() {
   return (
-    <div className="p-6 space-y-6">
-      <h1 className="text-xl font-semibold">Chat</h1>
-      <ChatCard />
-    </div>
+    <Page title="Chat" description="Ask questions about your systems. Risky changes still need approval.">
+      <Suspense>
+        <ChatCard />
+      </Suspense>
+    </Page>
   );
 }
