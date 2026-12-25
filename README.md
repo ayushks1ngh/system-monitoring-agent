@@ -94,7 +94,7 @@ python main.py health
 
 ## Kubernetes
 
-The Helm charts use images published to `ghcr.io/ayushks1ngh` when a `v*` tag is pushed. The charts default to version `1.0.0`. If the packages are private, add a pull secret to the namespace.
+The Helm charts use images published to `ghcr.io/ayushks1ngh` when a `v*` tag is pushed. The charts default to version `1.1.0`. If the packages are private, add a pull secret to the namespace.
 
 ```bash
 kubectl create namespace sma
@@ -172,6 +172,8 @@ Run the tests, which need no model credentials:
 ```bash
 (cd backend && for t in agent integration distributed model; do python -m tests.test_$t || break; done)
 ./scripts/smoke.sh   # builds and checks the full Compose stack, then removes it
+(cd dashboard && npx playwright install chromium)
+./scripts/e2e.sh     # browser tests with a stand-in AI model
 ```
 
 ## Limitations

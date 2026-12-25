@@ -1,0 +1,5 @@
+# Added to docker-compose.yml by scripts/e2e.sh
+services:
+  model:
+    image: sma:local
+    entrypoint: ["python", "-m", "tests.fake_model"]
